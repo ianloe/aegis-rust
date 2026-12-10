@@ -2,51 +2,153 @@
 {% block title %}Executive Dashboard | Aegis{% endblock %}
 {% block page_title %}Executive Governance Command Centre{% endblock %}
 {% block content %}
-<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-  <div class="bg-white p-5 rounded-lg border border-slate-200 shadow-sm">
-    <div class="text-xs font-semibold text-slate-500 uppercase">AI Portfolio</div>
-    <div class="text-2xl font-bold text-slate-900 mt-1">{{ total_assets }} Assets</div>
-    <div class="text-xs text-slate-500 mt-1">{{ agent_assets }} AAEF Agents</div>
-  </div>
-  <div class="bg-white p-5 rounded-lg border border-slate-200 shadow-sm">
-    <div class="text-xs font-semibold text-slate-500 uppercase">Avg FRAME Maturity</div>
-    <div class="text-2xl font-bold text-emerald-700 mt-1">{{ avg_frame }} / 4.00</div>
-    <div class="text-xs text-slate-500 mt-1">5-Dimension Envelope</div>
-  </div>
-  <div class="bg-white p-5 rounded-lg border border-slate-200 shadow-sm">
-    <div class="text-xs font-semibold text-slate-500 uppercase">Risk-Adjusted ROI</div>
-    <div class="text-2xl font-bold text-sky-700 mt-1">{{ risk_adjusted_roi }}%</div>
-    <div class="text-xs text-slate-500 mt-1">Headline ROI: {{ headline_roi }}%</div>
-  </div>
-  <div class="bg-white p-5 rounded-lg border border-slate-200 shadow-sm">
-    <div class="text-xs font-semibold text-slate-500 uppercase">Appetite &amp; Actions</div>
-    <div class="text-2xl font-bold text-amber-700 mt-1">{{ appetite_breaches }} Breaches</div>
-    <div class="text-xs text-slate-500 mt-1">{{ overdue_actions }} Overdue Actions</div>
-  </div>
-</div>
-
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <div class="flex items-center justify-between mb-3">
-      <h2 class="font-semibold text-slate-800">Portfolio Quick Links</h2>
-      <a href="/api/board-pack/pdf" class="px-3 py-1.5 text-xs bg-slate-900 text-white rounded hover:bg-slate-800">Export Board Pack (A4 PDF)</a>
+<div class="space-y-6">
+  <!-- Global Portfolio Filter Bar -->
+  <div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <select id="dashBuFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
+        <option value="">All Business Units</option>
+      </select>
+      <select id="dashCountryFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
+        <option value="">All Countries</option>
+      </select>
+      <select id="dashStageFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
+        <option value="">All Lifecycle Stages</option>
+        <option value="IDEA">Idea</option>
+        <option value="PILOT">Pilot</option>
+        <option value="PRODUCTION">Production</option>
+        <option value="RETIRED">Retired</option>
+      </select>
+      <select id="dashAutonomyFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
+        <option value="">All Autonomy Levels</option>
+        <option value="ASSISTIVE">Assistive</option>
+        <option value="HUMAN_IN_THE_LOOP">Human-in-the-Loop</option>
+        <option value="HUMAN_ON_THE_LOOP">Human-on-the-Loop</option>
+        <option value="AUTONOMOUS">Autonomous</option>
+      </select>
+      <select id="dashVendorFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
+        <option value="">All Vendors</option>
+      </select>
+      <button id="dashResetFiltersBtn" type="button" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-slate-50 text-slate-700 hover:bg-slate-100">Reset</button>
     </div>
-    <div class="grid grid-cols-2 gap-3 text-sm">
-      <a href="/assets" class="p-3 rounded border border-slate-200 hover:bg-slate-50">Manage AI Assets &rarr;</a>
-      <a href="/frame" class="p-3 rounded border border-slate-200 hover:bg-slate-50">FRAME Assessments &rarr;</a>
-      <a href="/aaef" class="p-3 rounded border border-slate-200 hover:bg-slate-50">AAEF Appraisals &rarr;</a>
-      <a href="/risks" class="p-3 rounded border border-slate-200 hover:bg-slate-50">Risk Register &rarr;</a>
-      <a href="/assurance" class="p-3 rounded border border-slate-200 hover:bg-slate-50">AI-BOM &amp; MCP/A2A &rarr;</a>
-      <a href="/shadow-ai" class="p-3 rounded border border-slate-200 hover:bg-slate-50">Shadow AI Discovery &rarr;</a>
-    </div>
+    <a href="/api/board-pack/pdf" class="px-3 py-1.5 text-xs bg-slate-900 text-white rounded-md hover:bg-slate-800 font-medium">Export Board Pack (A4 PDF)</a>
   </div>
 
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <div class="flex items-center justify-between mb-3">
-      <h2 class="font-semibold text-slate-800">BYO-AI Governance Briefing</h2>
-      <button id="generateInsightBtn" type="button" class="px-3 py-1.5 text-xs bg-sky-700 text-white rounded hover:bg-sky-800">Generate Insight</button>
+  <!-- 7 KPI Tiles -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4">
+    <a href="/assets" class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm hover:border-sky-300">
+      <div class="text-[11px] font-semibold text-slate-500 uppercase">AI Assets</div>
+      <div id="kpiAssetsVal" class="text-2xl font-bold text-slate-900 mt-1">{{ total_assets }}</div>
+      <div id="kpiAssetsSub" class="text-xs text-slate-500 mt-1">{{ agent_assets }} AAEF Agents</div>
+    </a>
+    <a href="/frame" class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm hover:border-sky-300">
+      <div class="text-[11px] font-semibold text-slate-500 uppercase">Avg FRAME</div>
+      <div id="kpiFrameVal" class="text-2xl font-bold text-emerald-700 mt-1">{{ avg_frame }}</div>
+      <div class="text-xs text-slate-500 mt-1">Out of 4.00</div>
+    </a>
+    <a href="/aaef" class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm hover:border-sky-300">
+      <div class="text-[11px] font-semibold text-slate-500 uppercase">AAEF Risk</div>
+      <div id="kpiAaefVal" class="text-2xl font-bold text-amber-700 mt-1">0</div>
+      <div class="text-xs text-slate-500 mt-1">Restricted / Review</div>
+    </a>
+    <a href="/risks" class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm hover:border-sky-300">
+      <div class="text-[11px] font-semibold text-slate-500 uppercase">Risk Posture</div>
+      <div id="kpiRiskVal" class="text-2xl font-bold text-red-700 mt-1">{{ appetite_breaches }}</div>
+      <div class="text-xs text-slate-500 mt-1">Appetite Breaches</div>
+    </a>
+    <a href="/roi" class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm hover:border-sky-300">
+      <div class="text-[11px] font-semibold text-slate-500 uppercase">Risk-Adj ROI</div>
+      <div id="kpiRoiVal" class="text-2xl font-bold text-sky-700 mt-1">{{ risk_adjusted_roi }}%</div>
+      <div class="text-xs text-slate-500 mt-1">Headline: {{ headline_roi }}%</div>
+    </a>
+    <a href="/queue" class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm hover:border-sky-300">
+      <div class="text-[11px] font-semibold text-slate-500 uppercase">Overdue Actions</div>
+      <div id="kpiActionsVal" class="text-2xl font-bold text-amber-700 mt-1">{{ overdue_actions }}</div>
+      <div class="text-xs text-slate-500 mt-1">Requires Follow-Up</div>
+    </a>
+    <a href="/shadow-ai" class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm hover:border-sky-300">
+      <div class="text-[11px] font-semibold text-slate-500 uppercase">Shadow AI</div>
+      <div id="kpiShadowVal" class="text-2xl font-bold text-purple-700 mt-1">0</div>
+      <div id="kpiShadowSub" class="text-xs text-slate-500 mt-1">0 Requests</div>
+    </a>
+  </div>
+
+  <!-- Portfolio Distributions -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+      <h2 class="font-semibold text-sm text-slate-800 mb-3">Lifecycle Stage Distribution</h2>
+      <div id="lifecycleChart" class="space-y-2.5 text-xs"></div>
     </div>
-    <div id="insightBox" class="text-sm text-slate-600 whitespace-pre-wrap">Click "Generate Insight" to query your configured BYO-AI provider (OpenRouter, Gemini, Claude, OpenAI, or Ollama).</div>
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+      <h2 class="font-semibold text-sm text-slate-800 mb-3">Autonomy Level Distribution</h2>
+      <div id="autonomyChart" class="space-y-2.5 text-xs"></div>
+    </div>
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+      <h2 class="font-semibold text-sm text-slate-800 mb-3">AAEF Profile Distribution</h2>
+      <div id="aaefProfileChart" class="space-y-2.5 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- Top Risks & Recent Incidents -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+      <div class="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
+        <h2 class="font-semibold text-sm text-slate-800">Top Open Risks</h2>
+        <a href="/risks" class="text-xs text-sky-700 hover:underline">View All &rarr;</a>
+      </div>
+      <table class="w-full text-xs text-left">
+        <thead class="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
+          <tr>
+            <th class="px-4 py-2">Code</th>
+            <th class="px-4 py-2">Asset</th>
+            <th class="px-4 py-2">Risk</th>
+            <th class="px-4 py-2">Residual</th>
+          </tr>
+        </thead>
+        <tbody id="dashTopRisks" class="divide-y divide-slate-100"></tbody>
+      </table>
+    </div>
+
+    <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+      <div class="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
+        <h2 class="font-semibold text-sm text-slate-800">Recent AI Incidents</h2>
+        <a href="/risks" class="text-xs text-sky-700 hover:underline">View All &rarr;</a>
+      </div>
+      <table class="w-full text-xs text-left">
+        <thead class="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
+          <tr>
+            <th class="px-4 py-2">Code</th>
+            <th class="px-4 py-2">Asset</th>
+            <th class="px-4 py-2">Incident</th>
+            <th class="px-4 py-2">Severity</th>
+          </tr>
+        </thead>
+        <tbody id="dashRecentIncidents" class="divide-y divide-slate-100"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Quick Links & BYO-AI Briefing -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+      <h2 class="font-semibold text-slate-800 mb-3">Portfolio Quick Links</h2>
+      <div class="grid grid-cols-2 gap-3 text-sm">
+        <a href="/assets" class="p-3 rounded border border-slate-200 hover:bg-slate-50">Manage AI Assets &rarr;</a>
+        <a href="/frame" class="p-3 rounded border border-slate-200 hover:bg-slate-50">FRAME Assessments &rarr;</a>
+        <a href="/aaef" class="p-3 rounded border border-slate-200 hover:bg-slate-50">AAEF Appraisals &rarr;</a>
+        <a href="/risks" class="p-3 rounded border border-slate-200 hover:bg-slate-50">Risk Register &rarr;</a>
+        <a href="/assurance" class="p-3 rounded border border-slate-200 hover:bg-slate-50">AI-BOM &amp; MCP/A2A &rarr;</a>
+        <a href="/shadow-ai" class="p-3 rounded border border-slate-200 hover:bg-slate-50">Shadow AI Discovery &rarr;</a>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-semibold text-slate-800">BYO-AI Governance Briefing</h2>
+        <button id="generateInsightBtn" type="button" class="px-3 py-1.5 text-xs bg-sky-700 text-white rounded hover:bg-sky-800">Generate Insight</button>
+      </div>
+      <div id="insightBox" class="text-sm text-slate-600 whitespace-pre-wrap">Click "Generate Insight" to query your configured BYO-AI provider (OpenRouter, Gemini, Claude, OpenAI, or Ollama).</div>
+    </div>
   </div>
 </div>
 

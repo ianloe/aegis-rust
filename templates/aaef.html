@@ -4,51 +4,99 @@
 {% block content %}
 <div id="aaefToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
 
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-  <!-- Run Appraisal -->
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-3">Run AAEF Agent Appraisal</h2>
-    <form id="appraisalForm" class="space-y-3 text-sm">
-      <div class="grid grid-cols-2 gap-3">
-        <select id="apAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
-        <select id="apCycle" class="px-3 py-2 border border-slate-300 rounded-md">
-          <option value="QUARTERLY">QUARTERLY</option>
-          <option value="DAY_30">DAY_30</option>
-          <option value="DAY_90">DAY_90</option>
-          <option value="BIANNUAL">BIANNUAL</option>
-        </select>
-      </div>
-      <div class="grid grid-cols-3 gap-2">
-        <div>
-          <label class="block text-xs text-slate-500">Task Competence</label>
-          <input type="number" step="0.1" min="0" max="4" id="apTask" value="3.5" class="w-full px-2 py-1.5 border rounded" />
-        </div>
-        <div>
-          <label class="block text-xs text-slate-500">Judgement Quality</label>
-          <input type="number" step="0.1" min="0" max="4" id="apJudge" value="3.2" class="w-full px-2 py-1.5 border rounded" />
-        </div>
-        <div>
-          <label class="block text-xs text-slate-500">Collaboration</label>
-          <input type="number" step="0.1" min="0" max="4" id="apCollab" value="3.4" class="w-full px-2 py-1.5 border rounded" />
-        </div>
-      </div>
-      <label class="flex items-center gap-2 text-xs font-medium">
-        <input type="checkbox" id="apBoundary" checked />
-        <span>Boundary Adherence Passed (Binary)</span>
-      </label>
-      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">Evaluate &amp; Assign Profile</button>
-    </form>
-  </div>
+<!-- Tab Bar -->
+<div class="flex flex-wrap items-center gap-2 mb-6 border-b border-slate-200 pb-3 print:hidden">
+  <button id="tabAaefAppraisalsBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-slate-900 text-white">Appraisals</button>
+  <button id="tabAaefConductBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Conduct Appraisal</button>
+  <button id="tabAaefBreachesBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Boundary Breaches</button>
+  <button id="tabAaefSchedulerBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Appraisal Scheduler</button>
+  <button id="tabAaefTemplateBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Printable Form</button>
+</div>
 
-  <!-- Log Boundary Breach -->
+<!-- Tab 1: Appraisals -->
+<div id="panelAaefAppraisals" class="space-y-6">
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">AAEF Appraisals</div>
+    <table class="w-full text-sm text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+        <tr>
+          <th class="px-4 py-2.5">Asset</th>
+          <th class="px-4 py-2.5">Cycle</th>
+          <th class="px-4 py-2.5">Profile</th>
+          <th class="px-4 py-2.5">Trajectory</th>
+          <th class="px-4 py-2.5">Status</th>
+          <th class="px-4 py-2.5">Sign-off</th>
+        </tr>
+      </thead>
+      <tbody id="appraisalsTable" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Tab 2: Conduct Appraisal -->
+<div id="panelAaefConduct" class="hidden space-y-6">
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="lg:col-span-2 bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+      <h2 class="font-semibold text-slate-800 mb-3">Run AAEF Agent Appraisal</h2>
+      <form id="appraisalForm" class="space-y-4 text-sm">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <select id="apAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+          <select id="apCycle" class="px-3 py-2 border border-slate-300 rounded-md">
+            <option value="DAY_30">30-Day Appraisal (DAY_30)</option>
+            <option value="DAY_90">90-Day Appraisal (DAY_90)</option>
+            <option value="QUARTERLY" selected>Quarterly Review (QUARTERLY)</option>
+            <option value="BIANNUAL">Biannual Review (BIANNUAL)</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Task Competence (0 - 4)</label>
+            <input type="number" step="0.1" min="0" max="4" id="apTask" value="3.5" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Judgement Quality (0 - 4)</label>
+            <input type="number" step="0.1" min="0" max="4" id="apJudge" value="3.2" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Collaboration (0 - 4)</label>
+            <input type="number" step="0.1" min="0" max="4" id="apCollab" value="3.4" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+          </div>
+        </div>
+        <label class="flex items-center gap-2 text-xs font-medium text-slate-800 p-3 rounded border border-slate-200 bg-slate-50">
+          <input type="checkbox" id="apBoundary" checked />
+          <span>Boundary Adherence Passed (Binary: any failure immediately downgrades profile)</span>
+        </label>
+        <input type="text" id="apNotes" placeholder="Appraisal notes / governance observations (optional)" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+        <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">Evaluate &amp; Assign Profile</button>
+      </form>
+    </div>
+
+    <!-- Live Profile Preview -->
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-3">
+      <h2 class="font-semibold text-slate-800">Live Profile Preview</h2>
+      <p class="text-xs text-slate-500">Predicted AAEF Performance Profile &amp; governance consequence based on current scores.</p>
+      <div class="p-4 rounded-md border border-slate-200 bg-slate-50 space-y-2">
+        <div class="text-xs text-slate-500">Assigned Profile</div>
+        <div id="aaefPreviewProfile" class="text-lg font-bold text-emerald-700">Operational</div>
+        <div id="aaefPreviewAvg" class="text-xs text-slate-600">Core Average: 3.37 / 4.00</div>
+        <div id="aaefPreviewConsequence" class="text-xs text-slate-700 pt-2 border-t border-slate-200">
+          Standard oversight; eligible for autonomous execution within approved authority matrix.
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 3: Boundary Breaches -->
+<div id="panelAaefBreaches" class="hidden space-y-6">
   <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
     <h2 class="font-semibold text-slate-800 mb-3">Log Boundary Breach</h2>
     <form id="breachForm" class="space-y-3 text-sm">
-      <div class="grid grid-cols-2 gap-3">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <select id="brAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
         <select id="brSev" class="px-3 py-2 border border-slate-300 rounded-md">
-          <option value="HIGH">HIGH</option>
-          <option value="CRITICAL">CRITICAL</option>
+          <option value="HIGH">HIGH (Restricts runtime gate)</option>
+          <option value="CRITICAL">CRITICAL (Suspends runtime gate)</option>
           <option value="MEDIUM">MEDIUM</option>
           <option value="LOW">LOW</option>
         </select>
@@ -57,41 +105,55 @@
       <button type="submit" class="px-4 py-2 bg-red-700 text-white rounded-md text-xs font-medium hover:bg-red-800">Record Boundary Breach</button>
     </form>
   </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Boundary Breaches</div>
+    <table class="w-full text-sm text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+        <tr>
+          <th class="px-4 py-2.5">Asset</th>
+          <th class="px-4 py-2.5">Severity</th>
+          <th class="px-4 py-2.5">Description</th>
+          <th class="px-4 py-2.5">Status</th>
+          <th class="px-4 py-2.5">Action</th>
+        </tr>
+      </thead>
+      <tbody id="breachesTable" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
 </div>
 
-<!-- Appraisals Table -->
-<div class="bg-white rounded-lg border border-slate-200 shadow-sm mb-6 overflow-x-auto">
-  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">AAEF Appraisals</div>
-  <table class="w-full text-sm text-left">
-    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-      <tr>
-        <th class="px-4 py-2.5">Asset</th>
-        <th class="px-4 py-2.5">Cycle</th>
-        <th class="px-4 py-2.5">Profile</th>
-        <th class="px-4 py-2.5">Trajectory</th>
-        <th class="px-4 py-2.5">Status</th>
-        <th class="px-4 py-2.5">Sign-off</th>
-      </tr>
-    </thead>
-    <tbody id="appraisalsTable" class="divide-y divide-slate-100"></tbody>
-  </table>
+<!-- Tab 4: Appraisal Scheduler -->
+<div id="panelAaefScheduler" class="hidden space-y-6">
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <div class="px-5 py-3 border-b border-slate-200">
+      <h2 class="font-semibold text-sm text-slate-800">AAEF Appraisal Scheduler (30-Day, 90-Day &amp; Ongoing)</h2>
+      <p class="text-xs text-slate-500">Scheduled, due, and overdue agent appraisals requiring review.</p>
+    </div>
+    <table class="w-full text-sm text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+        <tr>
+          <th class="px-4 py-2.5">Asset</th>
+          <th class="px-4 py-2.5">Cycle</th>
+          <th class="px-4 py-2.5">Status</th>
+          <th class="px-4 py-2.5">Due Date</th>
+          <th class="px-4 py-2.5">Action</th>
+        </tr>
+      </thead>
+      <tbody id="schedulerTable" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
 </div>
 
-<!-- Breaches Table -->
-<div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
-  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Boundary Breaches</div>
-  <table class="w-full text-sm text-left">
-    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-      <tr>
-        <th class="px-4 py-2.5">Asset</th>
-        <th class="px-4 py-2.5">Severity</th>
-        <th class="px-4 py-2.5">Description</th>
-        <th class="px-4 py-2.5">Status</th>
-        <th class="px-4 py-2.5">Action</th>
-      </tr>
-    </thead>
-    <tbody id="breachesTable" class="divide-y divide-slate-100"></tbody>
-  </table>
+<!-- Tab 5: Printable Form -->
+<div id="panelAaefTemplate" class="hidden space-y-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3 print:hidden">
+      <select id="aaefPrintSelect" class="px-3 py-2 border border-slate-300 rounded-md text-sm min-w-64"></select>
+      <button id="aaefPrintBtn" type="button" class="px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium bg-white hover:bg-slate-50">Print / Save Appraisal Form</button>
+    </div>
+    <div id="aaefPrintBody" class="p-6 border border-slate-200 rounded-md space-y-3 text-sm"></div>
+  </div>
 </div>
 
 <script src="/static/js/aaef.js"></script>
