@@ -1,7 +1,7 @@
 use axum::{
     Json,
-    extract::State,
-    http::{HeaderMap, StatusCode},
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::CookieJar;
@@ -17,8 +17,9 @@ use crate::{
         password::{hash_password, verify_password},
         rate_limit::get_client_ip,
         session::{
-            SESSION_COOKIE_NAME, SessionUser, build_clear_session_cookie, build_session_cookie,
-            require_api_session, resolve_session_from_token,
+            SessionUser, build_clear_session_cookie_for, create_session_cookie,
+            extract_session_token, require_api_session, resolve_session_from_token,
+            revoke_session_by_token,
         },
     },
     error::{AppError, AppResult},
@@ -204,7 +205,12 @@ pub async fn login(
                 session_version: sess_ver,
             };
 
-            let cookie = build_session_cookie(&state.config, &session_user);
+            let ua = headers
+                .get(header::USER_AGENT)
+                .and_then(|v| v.to_str().ok());
+            let cookie =
+                create_session_cookie(&state.pool, &state.config, &session_user, ua, ip.as_deref())
+                    .await?;
             write_audit_log(
                 &state.pool,
                 AuditInput {
@@ -407,7 +413,12 @@ pub async fn login(
                 session_version: sess_ver,
             };
 
-            let cookie = build_session_cookie(&state.config, &session_user);
+            let ua = headers
+                .get(header::USER_AGENT)
+                .and_then(|v| v.to_str().ok());
+            let cookie =
+                create_session_cookie(&state.pool, &state.config, &session_user, ua, ip.as_deref())
+                    .await?;
             write_audit_log(
                 &state.pool,
                 AuditInput {
@@ -428,8 +439,9 @@ pub async fn login(
 }
 
 pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = extract_session_token(&jar);
     if let Some(session) = resolve_session_from_token(&state.pool, &state.config, token).await {
+        revoke_session_by_token(&state.pool, &state.config, token).await;
         write_audit_log(
             &state.pool,
             AuditInput {
@@ -444,12 +456,12 @@ pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> AppResult<
         )
         .await?;
     }
-    let cleared = build_clear_session_cookie();
+    let cleared = build_clear_session_cookie_for(&state.config);
     Ok((jar.add(cleared), Json(json!({ "ok": true }))).into_response())
 }
 
 pub async fn me(State(state): State<AppState>, jar: CookieJar) -> impl IntoResponse {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = extract_session_token(&jar);
     match resolve_session_from_token(&state.pool, &state.config, token).await {
         Some(user) => (StatusCode::OK, Json(json!({ "user": user }))).into_response(),
         None => (StatusCode::UNAUTHORIZED, Json(json!({ "user": null }))).into_response(),
@@ -457,7 +469,7 @@ pub async fn me(State(state): State<AppState>, jar: CookieJar) -> impl IntoRespo
 }
 
 pub async fn get_security(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = extract_session_token(&jar);
     let session = require_api_session(&state.pool, &state.config, token, None).await?;
 
     let row: (bool,) = sqlx::query_as(r#"SELECT "mfaEnabled" FROM "User" WHERE id = $1"#)
@@ -506,7 +518,7 @@ pub async fn post_security(
     jar: CookieJar,
     Json(body): Json<SecurityActionBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = extract_session_token(&jar);
     let session = require_api_session(&state.pool, &state.config, token, None).await?;
 
     match body.action.as_str() {
@@ -717,7 +729,8 @@ pub async fn post_security(
 
             let mut refreshed = session.clone();
             refreshed.session_version = updated.0;
-            let cookie = build_session_cookie(&state.config, &refreshed);
+            let cookie =
+                create_session_cookie(&state.pool, &state.config, &refreshed, None, None).await?;
 
             Ok((
                 jar.add(cookie),
@@ -792,7 +805,8 @@ pub async fn post_security(
 
             let mut refreshed = session.clone();
             refreshed.session_version = updated.0;
-            let cookie = build_session_cookie(&state.config, &refreshed);
+            let cookie =
+                create_session_cookie(&state.pool, &state.config, &refreshed, None, None).await?;
 
             Ok((jar.add(cookie), Json(json!({ "ok": true }))).into_response())
         }
@@ -800,6 +814,79 @@ pub async fn post_security(
             "Unsupported security action.".to_string(),
         )),
     }
+}
+
+pub async fn list_sessions(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+    let token = extract_session_token(&jar);
+    let session = require_api_session(&state.pool, &state.config, token, None).await?;
+
+    let rows: Vec<(
+        String,
+        chrono::DateTime<Utc>,
+        chrono::DateTime<Utc>,
+        chrono::DateTime<Utc>,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        r#"
+        SELECT id, "createdAt", "lastSeenAt", "expiresAt", "userAgent", ip
+        FROM "Session"
+        WHERE "userId" = $1 AND "revokedAt" IS NULL AND "expiresAt" > NOW()
+        ORDER BY "lastSeenAt" DESC
+        "#,
+    )
+    .bind(&session.id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let sessions: Vec<_> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.0,
+                "createdAt": r.1,
+                "lastSeenAt": r.2,
+                "expiresAt": r.3,
+                "userAgent": r.4,
+                "ip": r.5,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "sessions": sessions })).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct RevokeSessionQuery {
+    pub id: Option<String>,
+}
+
+pub async fn revoke_sessions(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<RevokeSessionQuery>,
+) -> AppResult<Response> {
+    let token = extract_session_token(&jar);
+    let session = require_api_session(&state.pool, &state.config, token, None).await?;
+
+    if let Some(ref sid) = q.id {
+        sqlx::query(
+            r#"UPDATE "Session" SET "revokedAt" = NOW() WHERE id = $1 AND "userId" = $2 AND "revokedAt" IS NULL"#,
+        )
+        .bind(sid)
+        .bind(&session.id)
+        .execute(&state.pool)
+        .await?;
+    } else {
+        sqlx::query(
+            r#"UPDATE "Session" SET "revokedAt" = NOW() WHERE "userId" = $1 AND "revokedAt" IS NULL"#,
+        )
+        .bind(&session.id)
+        .execute(&state.pool)
+        .await?;
+    }
+
+    Ok(Json(json!({ "ok": true })).into_response())
 }
 
 pub async fn sso_initiate(State(state): State<AppState>) -> Response {
@@ -839,7 +926,7 @@ pub async fn sso_callback(State(state): State<AppState>) -> Response {
 }
 
 pub async fn passkey_options(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let _session = require_api_session(&state.pool, &state.config, token, None).await?;
     let mut ch = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut ch);
@@ -852,7 +939,7 @@ pub async fn passkey_options(State(state): State<AppState>, jar: CookieJar) -> A
 }
 
 pub async fn passkey_verify(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let _session = require_api_session(&state.pool, &state.config, token, None).await?;
     Ok(Json(json!({ "ok": true })).into_response())
 }

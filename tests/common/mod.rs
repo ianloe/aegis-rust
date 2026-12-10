@@ -1,7 +1,9 @@
 use aegis_rust::{
     auth::{
-        password::hash_password, rate_limit::RateLimiter, session::SessionUser,
-        session::encode_session,
+        password::hash_password,
+        rate_limit::RateLimiter,
+        session::SessionUser,
+        session::{encode_session_with_sid, session_cookie_name},
     },
     config::AppConfig,
     db::seed::seed_reference_config,
@@ -87,7 +89,20 @@ pub async fn create_test_user(
             .await
             .unwrap();
 
-    let cookie = encode_session(
+    let sid = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        r#"
+        INSERT INTO "Session" (id, "userId", "createdAt", "lastSeenAt", "expiresAt")
+        VALUES ($1, $2, NOW(), NOW(), NOW() + INTERVAL '12 hours')
+        "#,
+    )
+    .bind(&sid)
+    .bind(&actual.0)
+    .execute(pool)
+    .await
+    .expect("insert test session");
+
+    let cookie = encode_session_with_sid(
         cfg,
         &SessionUser {
             id: actual.0.clone(),
@@ -97,6 +112,8 @@ pub async fn create_test_user(
             business_unit_id: bu_id.map(ToString::to_string),
             session_version: actual.1,
         },
+        &sid,
     );
-    (actual.0, format!("aegisx_session={cookie}"))
+    let cookie_name = session_cookie_name(cfg);
+    (actual.0, format!("{cookie_name}={cookie}"))
 }

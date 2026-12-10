@@ -11,7 +11,7 @@ use serde_json::json;
 
 use crate::{
     audit::{AuditInput, append_audit_in_tx},
-    auth::session::{SESSION_COOKIE_NAME, require_api_session},
+    auth::session::require_api_session,
     error::{AppError, AppResult},
     governance::{
         aaef_engine::{
@@ -39,7 +39,7 @@ pub async fn list_appraisals(
     jar: CookieJar,
     Query(q): Query<AaefQuery>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -160,7 +160,7 @@ pub async fn create_appraisal(
     jar: CookieJar,
     Json(body): Json<CreateAppraisalBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -377,7 +377,7 @@ pub async fn patch_appraisal(
     jar: CookieJar,
     Json(body): Json<SignoffAppraisalBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -477,7 +477,7 @@ pub async fn list_breaches(
     jar: CookieJar,
     Query(q): Query<AaefQuery>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -577,7 +577,7 @@ pub async fn create_breach(
     jar: CookieJar,
     Json(body): Json<CreateBreachBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -670,7 +670,7 @@ pub async fn close_breach(
     jar: CookieJar,
     Json(body): Json<CloseBreachBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,

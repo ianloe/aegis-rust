@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     audit::{AuditInput, append_audit_in_tx},
-    auth::session::{SESSION_COOKIE_NAME, require_api_session},
+    auth::session::require_api_session,
     error::{AppError, AppResult},
     models::{
         BomComponentType, DataSensitivity, DataSourceType, EvalType, ExceptionStatus,
@@ -22,7 +22,7 @@ use crate::{
 };
 
 pub async fn get_assurance(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -184,7 +184,7 @@ pub async fn post_assurance(
     jar: CookieJar,
     Json(body): Json<Value>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -406,7 +406,7 @@ pub async fn patch_assurance(
     jar: CookieJar,
     Json(body): Json<Value>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -481,7 +481,7 @@ pub async fn delete_assurance(
     jar: CookieJar,
     Query(q): Query<DeleteAssuranceQuery>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,

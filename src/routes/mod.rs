@@ -110,6 +110,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/me", get(auth::me))
         .route(
+            "/api/auth/sessions",
+            get(auth::list_sessions).delete(auth::revoke_sessions),
+        )
+        .route(
             "/api/auth/security",
             get(auth::get_security).post(auth::post_security),
         )

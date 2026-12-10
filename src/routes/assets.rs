@@ -11,10 +11,7 @@ use serde_json::json;
 
 use crate::{
     audit::{AuditInput, append_audit_in_tx},
-    auth::{
-        session::{SESSION_COOKIE_NAME, require_api_session},
-        telemetry_key::authenticate_telemetry_or_session,
-    },
+    auth::{session::require_api_session, telemetry_key::authenticate_telemetry_or_session},
     csv_util::{parse_csv, to_csv},
     error::{AppError, AppResult},
     models::{
@@ -70,7 +67,7 @@ pub async fn list_assets(
     jar: CookieJar,
     Query(q): Query<AssetsQuery>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -231,7 +228,7 @@ pub async fn create_asset(
     jar: CookieJar,
     Json(body): Json<CreateAssetBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -404,7 +401,7 @@ pub async fn get_asset(
     jar: CookieJar,
     Path(id): Path<String>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -482,7 +479,7 @@ pub async fn update_asset(
     Path(id): Path<String>,
     Json(body): Json<UpdateAssetBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -588,7 +585,7 @@ pub async fn delete_asset(
     jar: CookieJar,
     Path(id): Path<String>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -636,7 +633,7 @@ pub async fn get_asset_gate(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> AppResult<Response> {
-    let session_token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let session_token = crate::auth::session::extract_session_token(&jar);
 
     let asset: Option<(String, String, String, String, Option<String>)> = sqlx::query_as(
         r#"
@@ -703,7 +700,7 @@ pub async fn patch_asset_gate(
     Path(id): Path<String>,
     Json(body): Json<PatchGateBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -775,7 +772,7 @@ pub async fn export_assets_csv(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -880,7 +877,7 @@ pub async fn import_assets_csv(
     jar: CookieJar,
     Json(body): Json<CsvImportBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,

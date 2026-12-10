@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use crate::{
     audit::{AuditInput, append_audit_in_tx},
-    auth::session::{SESSION_COOKIE_NAME, require_api_session},
+    auth::session::require_api_session,
     error::{AppError, AppResult},
     governance::roi_engine::{
         BenefitEntryInput, CostEntryInput, FinancialConfig, LinkedRiskExposureInput,
@@ -38,7 +38,7 @@ pub async fn get_roi(
     jar: CookieJar,
     Query(q): Query<RoiQuery>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -217,7 +217,7 @@ pub async fn create_roi_item(
     jar: CookieJar,
     Json(body): Json<CreateRoiItemBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -319,7 +319,7 @@ pub async fn delete_roi_item(
     jar: CookieJar,
     Query(q): Query<DeleteRoiQuery>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -405,7 +405,7 @@ pub async fn export_board_pack_pdf(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,

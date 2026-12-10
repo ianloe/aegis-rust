@@ -11,7 +11,7 @@ use serde_json::json;
 
 use crate::{
     audit::{AuditInput, append_audit_in_tx},
-    auth::session::{SESSION_COOKIE_NAME, require_api_session},
+    auth::session::require_api_session,
     error::{AppError, AppResult},
     governance::frame_scoring::{FrameScoreInput, compute_frame_summary},
     models::{AuthorityDecisionType, FrameDimension, MetricClassification, RoleCode},
@@ -30,7 +30,7 @@ pub async fn list_frame_assessments(
     jar: CookieJar,
     Query(q): Query<AssetIdQuery>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -188,7 +188,7 @@ pub async fn create_frame_assessment(
     jar: CookieJar,
     Json(body): Json<CreateFrameAssessmentBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -312,7 +312,7 @@ pub async fn list_authority_rules(
     jar: CookieJar,
     Query(q): Query<AssetIdQuery>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -413,7 +413,7 @@ pub async fn create_authority_rule(
     jar: CookieJar,
     Json(body): Json<CreateAuthorityRuleBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,

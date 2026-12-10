@@ -15,10 +15,7 @@ use crate::{
         mask_ai_config,
     },
     audit::{AuditInput, append_audit_in_tx, verify_audit_log_chain},
-    auth::{
-        password::hash_password,
-        session::{SESSION_COOKIE_NAME, require_api_session},
-    },
+    auth::{password::hash_password, session::require_api_session},
     error::{AppError, AppResult},
     governance::alerts::run_governance_digest_alerts,
     models::{AlertChannel, RoleCode},
@@ -31,7 +28,7 @@ pub async fn get_admin_config(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let _session = require_api_session(
         &state.pool,
         &state.config,
@@ -78,7 +75,7 @@ pub async fn patch_admin_config(
     jar: CookieJar,
     Json(body): Json<PatchConfigBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -122,7 +119,7 @@ pub async fn patch_admin_config(
 }
 
 pub async fn list_users(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let _session = require_api_session(
         &state.pool,
         &state.config,
@@ -176,7 +173,7 @@ pub async fn create_user(
     jar: CookieJar,
     Json(body): Json<CreateUserBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -260,7 +257,7 @@ pub async fn patch_user(
     jar: CookieJar,
     Json(body): Json<PatchUserBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -402,7 +399,7 @@ pub async fn list_business_units(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let _session = require_api_session(
         &state.pool,
         &state.config,
@@ -439,7 +436,7 @@ pub async fn create_business_unit(
     jar: CookieJar,
     Json(body): Json<CreateBuBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -488,7 +485,7 @@ pub async fn create_business_unit(
 }
 
 pub async fn list_alerts(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let _session = require_api_session(
         &state.pool,
         &state.config,
@@ -543,7 +540,7 @@ pub async fn patch_alert_rule(
     jar: CookieJar,
     Json(body): Json<PatchAlertBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -636,7 +633,7 @@ pub async fn run_alerts_digest(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let _session = require_api_session(
         &state.pool,
         &state.config,
@@ -660,7 +657,7 @@ pub async fn run_alerts_digest(
 }
 
 pub async fn list_audit_logs(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let _session = require_api_session(
         &state.pool,
         &state.config,
@@ -708,7 +705,7 @@ pub async fn list_audit_logs(State(state): State<AppState>, jar: CookieJar) -> A
 }
 
 pub async fn get_ai_config(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let _session = require_api_session(
         &state.pool,
         &state.config,
@@ -726,7 +723,7 @@ pub async fn patch_ai_config(
     jar: CookieJar,
     Json(mut body): Json<AiProviderConfig>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
         &state.pool,
         &state.config,
@@ -797,7 +794,7 @@ pub async fn post_ai_insights(
     jar: CookieJar,
     Json(body): Json<AiInsightsBody>,
 ) -> AppResult<Response> {
-    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let token = crate::auth::session::extract_session_token(&jar);
     let _session = require_api_session(
         &state.pool,
         &state.config,
