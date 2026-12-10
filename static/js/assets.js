@@ -83,7 +83,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         return el('tr', { className: 'hover:bg-slate-50' }, [
           el('td', { className: 'px-4 py-3 font-mono text-xs' }, [
-            el('a', { href: `/assets/${a.id}`, className: 'text-sky-700 hover:underline', textContent: a.assetCode }),
+            el('a', { href: `/assets/${a.id}`, className: 'text-sky-700 hover:underline mr-2', textContent: a.assetCode }),
+            el('a', { href: `/assets/${a.id}?edit=1`, className: 'text-[11px] text-slate-500 hover:underline', textContent: 'Edit' }),
           ]),
           el('td', { className: 'px-4 py-3' }, nameChildren),
           el('td', { className: 'px-4 py-3 text-xs' }, [

@@ -16,6 +16,7 @@
         <p class="text-sm text-slate-700 mt-1">{{ description }}</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <button id="toggleEditAssetBtn" type="button" class="px-3 py-1.5 text-xs bg-slate-900 text-white rounded hover:bg-slate-800">Edit Asset</button>
         <a href="/frame" class="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white hover:bg-slate-50">Open FRAME Assessment</a>
         <a href="/aaef" class="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white hover:bg-slate-50">Open AAEF Appraisals</a>
         <div id="assetGateControls" data-asset-id="{{ asset_id }}" class="flex items-center gap-1.5">
@@ -26,6 +27,84 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- Edit Asset Panel -->
+  <div id="editAssetPanel" class="hidden bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-3">
+    <h2 class="font-semibold text-slate-800">Edit AI Asset</h2>
+    <form id="editAssetForm" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Name</label>
+        <input type="text" id="edName" required class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Asset Type</label>
+        <select id="edType" class="w-full px-3 py-2 border border-slate-300 rounded-md">
+          <option value="COPILOT">Copilot</option>
+          <option value="MODEL">Model</option>
+          <option value="RAG_ASSISTANT">RAG Assistant</option>
+          <option value="AUTONOMOUS_AGENT">Autonomous Agent</option>
+          <option value="VENDOR_FEATURE">Vendor Feature</option>
+          <option value="OTHER">Other</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Business Unit</label>
+        <select id="edBu" class="w-full px-3 py-2 border border-slate-300 rounded-md"></select>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Country</label>
+        <input type="text" id="edCountry" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Data Sensitivity</label>
+        <select id="edSensitivity" class="w-full px-3 py-2 border border-slate-300 rounded-md">
+          <option value="PUBLIC">Public</option>
+          <option value="INTERNAL">Internal</option>
+          <option value="CONFIDENTIAL">Confidential</option>
+          <option value="RESTRICTED">Restricted</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Sourcing</label>
+        <select id="edSourcing" class="w-full px-3 py-2 border border-slate-300 rounded-md">
+          <option value="IN_HOUSE">In-House</option>
+          <option value="VENDOR">Vendor</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Vendor Name</label>
+        <input type="text" id="edVendor" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Accountable Owner</label>
+        <select id="edOwner" class="w-full px-3 py-2 border border-slate-300 rounded-md"></select>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Human Overseer</label>
+        <select id="edOverseer" class="w-full px-3 py-2 border border-slate-300 rounded-md"></select>
+      </div>
+      <div class="md:col-span-2">
+        <label class="block text-xs text-slate-500 mb-1">Escalation Path</label>
+        <input type="text" id="edEscalation" placeholder="e.g. Asset Owner -> Governance Office -> CISO" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">Quarterly Budget (SGD)</label>
+        <input type="number" id="edBudget" step="100" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      </div>
+      <div class="md:col-span-3">
+        <label class="block text-xs text-slate-500 mb-1">Description</label>
+        <input type="text" id="edDesc" required class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      </div>
+      <label class="flex items-center gap-2 text-xs font-medium text-slate-700 md:col-span-2">
+        <input type="checkbox" id="edIsAgent" />
+        <span>This asset is an AI Agent (enrolled in AAEF)</span>
+      </label>
+      <div class="flex justify-end gap-2">
+        <button id="cancelEditAssetBtn" type="button" class="px-3 py-2 border border-slate-300 rounded-md text-xs">Cancel</button>
+        <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">Save Changes</button>
+      </div>
+    </form>
   </div>
 
   <!-- 6-Card Metadata Strip -->

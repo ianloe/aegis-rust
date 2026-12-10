@@ -468,11 +468,18 @@ pub async fn get_asset(
 pub struct UpdateAssetBody {
     pub name: Option<String>,
     pub description: Option<String>,
-    pub lifecycle_stage: Option<String>,
-    pub autonomy_level: Option<String>,
+    pub asset_type: Option<String>,
+    pub business_unit_id: Option<String>,
+    pub country: Option<String>,
     pub owner_id: Option<String>,
     pub overseer_id: Option<String>,
     pub escalation_path: Option<String>,
+    pub lifecycle_stage: Option<String>,
+    pub autonomy_level: Option<String>,
+    pub data_sensitivity: Option<String>,
+    pub sourcing_type: Option<String>,
+    pub vendor_name: Option<String>,
+    pub is_agent: Option<bool>,
     pub quarterly_budget_amount: Option<f64>,
 }
 
@@ -496,15 +503,49 @@ pub async fn update_asset(
     let asset_id = scope.id;
 
     let mut tx = state.pool.begin().await?;
-    let before: Option<(String, String, String)> = sqlx::query_as(
-        r#"SELECT name, "lifecycleStage"::text, "autonomyLevel"::text FROM "AIAsset" WHERE id = $1 FOR UPDATE"#,
+    let before: Option<(String, String, String, bool, String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        r#"SELECT name, "lifecycleStage"::text, "autonomyLevel"::text, "isAgent", "dataSensitivity"::text, "businessUnitId", "ownerId", "overseerId" FROM "AIAsset" WHERE id = $1 FOR UPDATE"#,
     )
     .bind(&asset_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((prev_name, prev_stage, prev_aut)) = before else {
+    let Some((
+        prev_name,
+        prev_stage,
+        prev_aut,
+        prev_is_agent,
+        prev_sens,
+        prev_bu_id,
+        prev_owner_id,
+        prev_overseer_id,
+    )) = before
+    else {
         return Err(AppError::NotFound("AI asset not found.".to_string()));
     };
+
+    if session.role == RoleCode::AssetOwner
+        && (body.is_agent.is_some_and(|v| v != prev_is_agent)
+            || body
+                .data_sensitivity
+                .as_deref()
+                .is_some_and(|v| v != prev_sens)
+            || body
+                .business_unit_id
+                .as_deref()
+                .is_some_and(|v| v != prev_bu_id)
+            || body
+                .owner_id
+                .as_ref()
+                .is_some_and(|v| Some(v) != prev_owner_id.as_ref())
+            || body
+                .overseer_id
+                .as_ref()
+                .is_some_and(|v| Some(v) != prev_overseer_id.as_ref()))
+    {
+        return Err(AppError::Forbidden(
+            "Governance Office or Administrator approval is required to change isAgent, dataSensitivity, businessUnit, owner, or overseer.".to_string(),
+        ));
+    }
 
     if let Some(ref name) = body.name {
         sqlx::query(r#"UPDATE "AIAsset" SET name = $1, "updatedAt" = NOW() WHERE id = $2"#)
@@ -516,6 +557,98 @@ pub async fn update_asset(
     if let Some(ref desc) = body.description {
         sqlx::query(r#"UPDATE "AIAsset" SET description = $1, "updatedAt" = NOW() WHERE id = $2"#)
             .bind(desc.trim())
+            .bind(&asset_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(at) = body.asset_type.as_deref().and_then(AssetType::from_str_opt) {
+        sqlx::query(r#"UPDATE "AIAsset" SET "assetType" = $1::"AssetType", "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(at.as_str())
+            .bind(&asset_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(ref bu_id) = body.business_unit_id
+        && !bu_id.trim().is_empty()
+    {
+        sqlx::query(
+            r#"UPDATE "AIAsset" SET "businessUnitId" = $1, "updatedAt" = NOW() WHERE id = $2"#,
+        )
+        .bind(bu_id.trim())
+        .bind(&asset_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if let Some(ref country) = body.country
+        && !country.trim().is_empty()
+    {
+        sqlx::query(r#"UPDATE "AIAsset" SET country = $1, "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(country.trim())
+            .bind(&asset_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(ref owner_id) = body.owner_id {
+        let val = if owner_id.trim().is_empty() {
+            None
+        } else {
+            Some(owner_id.trim())
+        };
+        sqlx::query(r#"UPDATE "AIAsset" SET "ownerId" = $1, "rolesLastReviewedAt" = NOW(), "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(val)
+            .bind(&asset_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(ref overseer_id) = body.overseer_id {
+        let val = if overseer_id.trim().is_empty() {
+            None
+        } else {
+            Some(overseer_id.trim())
+        };
+        sqlx::query(r#"UPDATE "AIAsset" SET "overseerId" = $1, "rolesLastReviewedAt" = NOW(), "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(val)
+            .bind(&asset_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(ds) = body
+        .data_sensitivity
+        .as_deref()
+        .and_then(DataSensitivity::from_str_opt)
+    {
+        sqlx::query(r#"UPDATE "AIAsset" SET "dataSensitivity" = $1::"DataSensitivity", "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(ds.as_str())
+            .bind(&asset_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(st) = body
+        .sourcing_type
+        .as_deref()
+        .and_then(SourcingType::from_str_opt)
+    {
+        sqlx::query(r#"UPDATE "AIAsset" SET "sourcingType" = $1::"SourcingType", "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(st.as_str())
+            .bind(&asset_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(ref vendor) = body.vendor_name {
+        let val = if vendor.trim().is_empty() {
+            None
+        } else {
+            Some(vendor.trim())
+        };
+        sqlx::query(r#"UPDATE "AIAsset" SET "vendorName" = $1, "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(val)
+            .bind(&asset_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(is_agent) = body.is_agent {
+        sqlx::query(r#"UPDATE "AIAsset" SET "isAgent" = $1, "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(is_agent)
             .bind(&asset_id)
             .execute(&mut *tx)
             .await?;
