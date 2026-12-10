@@ -64,6 +64,10 @@ window.AegisDom = {
       ? 'mb-4 px-4 py-2.5 rounded-md text-sm font-medium bg-emerald-50 border border-emerald-200 text-emerald-800'
       : 'mb-4 px-4 py-2.5 rounded-md text-sm font-medium bg-red-50 border border-red-200 text-red-800';
   },
+
+  text(el, value) {
+    if (el) el.textContent = value === null || value === undefined ? '' : String(value);
+  },
 };
 
 document.addEventListener('DOMContentLoaded', () => {

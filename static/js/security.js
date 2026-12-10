@@ -100,12 +100,18 @@ document.addEventListener('DOMContentLoaded', () => {
   if (startBtn) {
     startBtn.addEventListener('click', async () => {
       const pwdInput = document.getElementById('setupMfaPw');
+      const currentPassword = pwdInput ? pwdInput.value : '';
+      if (!currentPassword) {
+        showToast(toastEl, 'Please enter your current password first.', false);
+        if (pwdInput) pwdInput.focus();
+        return;
+      }
       const res = await fetch('/api/auth/security', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'setup_mfa',
-          currentPassword: pwdInput ? pwdInput.value : '',
+          currentPassword,
         }),
       });
       const data = await res.json();
@@ -115,8 +121,8 @@ document.addEventListener('DOMContentLoaded', () => {
           qrImg.src = data.qrDataUrl;
           qrImg.classList.remove('hidden');
         }
-        text(document.getElementById('mfaSecret'), data.secret);
-        text(document.getElementById('mfaUri'), data.otpauthUri);
+        document.getElementById('mfaSecret').textContent = data.secret || '';
+        document.getElementById('mfaUri').textContent = data.otpauthUri || '';
         document.getElementById('mfaSetupPanel').classList.remove('hidden');
       } else {
         showToast(toastEl, data.error || 'Failed to start MFA setup.', false);
