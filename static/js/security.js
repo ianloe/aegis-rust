@@ -169,13 +169,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('changePwForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    const newPassword = document.getElementById('newPw').value;
+    const confirmEl = document.getElementById('confirmNewPw');
+    const confirmPassword = confirmEl ? confirmEl.value : newPassword;
+    if (newPassword !== confirmPassword) {
+      showToast(toastEl, 'New passwords do not match.', false);
+      if (confirmEl) confirmEl.focus();
+      return;
+    }
     const res = await fetch('/api/auth/security', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'change_password',
         currentPassword: document.getElementById('curPw').value,
-        newPassword: document.getElementById('newPw').value,
+        newPassword,
       }),
     });
     const data = await res.json();
