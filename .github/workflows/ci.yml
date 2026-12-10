@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -16,9 +19,14 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - uses: rustsec/audit-check@v2
+      - uses: taiki-e/install-action@v2
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          tool: cargo-audit
+      # RUSTSEC-2026-0459 (libsqlite3-sys) and RUSTSEC-2023-0071 (rsa) are unactivated
+      # optional dependencies of sqlx in Cargo.lock (verified absent from the active
+      # dependency graph by cargo-deny and tests/security_l2_dependencies.rs).
+      # RUSTSEC-2026-0543 (chrono unmaintained) is tracked in SECURITY_NOTES.md.
+      - run: cargo audit --deny warnings --ignore RUSTSEC-2026-0459 --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0543
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories bans
