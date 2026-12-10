@@ -16,7 +16,8 @@ use crate::{
     },
     audit::{AuditInput, append_audit_in_tx, verify_audit_log_chain, write_audit_log},
     auth::{
-        password::hash_password, password_policy::validate_new_password,
+        password::hash_password,
+        password_policy::{check_hibp_range_if_enabled, validate_new_password},
         session::require_api_session,
     },
     error::{AppError, AppResult},
@@ -190,6 +191,9 @@ pub async fn create_user(
     let email = body.email.trim().to_lowercase();
     let name = body.name.trim().to_string();
     validate_new_password(&body.password, &email).map_err(AppError::BadRequest)?;
+    check_hibp_range_if_enabled(&body.password)
+        .await
+        .map_err(AppError::BadRequest)?;
 
     let mut tx = state.pool.begin().await?;
     let role_row: (String,) = sqlx::query_as(r#"SELECT id FROM "Role" WHERE code::text = $1"#)

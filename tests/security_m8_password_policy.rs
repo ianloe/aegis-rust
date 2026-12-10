@@ -75,6 +75,15 @@ async fn test_m8_password_policy_and_must_change_password() {
         .unwrap();
     assert_eq!(res_common.status(), StatusCode::BAD_REQUEST);
 
+    // 2b. R2-M2: Stem-derived & breach-derived 12+ character passwords must be rejected.
+    for weak in ["Password1234!", "qwertyuiop12", "iloveyou2024"] {
+        assert!(
+            aegis_rust::auth::password_policy::validate_new_password(weak, "user@example.com")
+                .is_err(),
+            "Expected weak password {weak} to be rejected"
+        );
+    }
+
     // 3. Startup seeding with placeholder admin password fails.
     let mut bad_cfg: AppConfig = cfg.clone();
     bad_cfg.initial_admin_email = format!("new-init-{suffix}@example.com");

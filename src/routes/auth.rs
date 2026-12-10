@@ -20,7 +20,7 @@ use crate::{
         mfa::{build_otpauth_uri, generate_totp_secret, verify_totp_code_with_step},
         passkey::{build_webauthn, user_unique_id},
         password::{hash_password, verify_password},
-        password_policy::validate_new_password,
+        password_policy::{check_hibp_range_if_enabled, validate_new_password},
         rate_limit::resolve_client_ip,
         session::{
             SESSION_MAX_AGE_SECONDS, SessionUser, build_clear_session_cookie_for,
@@ -823,6 +823,9 @@ pub async fn post_security(
             let cur_pw = body.current_password.unwrap_or_default();
             let new_pw = body.new_password.unwrap_or_default();
             validate_new_password(&new_pw, &session.email).map_err(AppError::BadRequest)?;
+            check_hibp_range_if_enabled(&new_pw)
+                .await
+                .map_err(AppError::BadRequest)?;
             let row: (String,) =
                 sqlx::query_as(r#"SELECT "passwordHash" FROM "User" WHERE id = $1"#)
                     .bind(&session.id)
