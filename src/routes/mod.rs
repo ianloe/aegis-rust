@@ -140,6 +140,11 @@ async fn security_and_csrf_middleware(
     let headers = resp.headers_mut();
     if path.starts_with("/api/") && !headers.contains_key(header::CACHE_CONTROL) {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    } else if path.starts_with("/static/js/") || path.starts_with("/static/css/") {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache, must-revalidate"),
+        );
     }
     if state.config.is_production && !state.config.allow_insecure_http {
         headers.insert(
