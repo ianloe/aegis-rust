@@ -31,8 +31,8 @@ window.AegisDom = {
   },
 
   emptyRow(colspan, message) {
-    return this.el('tr', {}, [
-      this.el('td', { colspan, className: 'px-4 py-6 text-slate-400 text-center', textContent: message }),
+    return window.AegisDom.el('tr', {}, [
+      window.AegisDom.el('td', { colspan, className: 'px-4 py-6 text-slate-400 text-center', textContent: message }),
     ]);
   },
 
@@ -53,7 +53,7 @@ window.AegisDom = {
 
   populateSelect(selectEl, items, labelFn, valueFn = x => x.id) {
     const opts = (items || []).map(item =>
-      this.el('option', { value: valueFn(item), textContent: labelFn(item) })
+      window.AegisDom.el('option', { value: valueFn(item), textContent: labelFn(item) })
     );
     selectEl.replaceChildren(...opts);
   },
