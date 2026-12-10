@@ -305,48 +305,45 @@ async fn render_module(
     })
 }
 
-pub async fn frame_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "frame", "FRAME Maturity & Authority Matrix", "Conduct 5-dimension FRAME maturity assessments (0-4) and govern decision-right rules.", "/api/frame/assessments", "").await
+macro_rules! page_template {
+    ($struct_name:ident, $path:literal, $fn_name:ident, $nav:literal) => {
+        #[derive(Template)]
+        #[template(path = $path)]
+        struct $struct_name {
+            active_nav: &'static str,
+            user_name: String,
+            user_role: String,
+        }
+
+        pub async fn $fn_name(State(s): State<AppState>, jar: CookieJar) -> Response {
+            let user = match require_page_user(&s, &jar).await {
+                Ok(u) => u,
+                Err(redir) => return redir,
+            };
+            render_html($struct_name {
+                active_nav: $nav,
+                user_name: user.name,
+                user_role: user.role.as_str().to_string(),
+            })
+        }
+    };
 }
-pub async fn aaef_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "aaef", "AAEF Agent Appraisals & Boundary Breaches", "Evaluate AI agent competence, judgement, collaboration, trajectory, and boundary adherence.", "/api/aaef/appraisals", "").await
-}
-pub async fn risks_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "risks", "5x5 Risk Register, Controls & Incidents", "Track inherent vs residual risk posture against configurable appetite thresholds.", "/api/risks", "").await
-}
-pub async fn compliance_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "compliance", "Regulatory Crosswalks", "Map controls to IMDA Model AI Governance, ISO/IEC 42001, NIST AI RMF, and EU AI Act.", "/api/compliance", "").await
-}
-pub async fn roi_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "roi", "Value, ROI & Value-at-Risk", "Track TCO, Measured vs Estimated vs Assumed benefits, NPV, and Risk-Adjusted ROI.", "/api/roi", "").await
-}
-pub async fn assurance_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "assurance", "Enterprise Assurance Suite", "AI-BOM, Data Lineage, Red-Team Evals, Policy Exceptions, Attestations, and MCP/A2A policies.", "/api/assurance", "").await
-}
-pub async fn shadow_ai_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "shadow-ai", "Shadow AI Discovery & Visibility", "Monitor unregistered AI services detected from SASE, DNS, IdP, Cloud, and Expense feeds.", "/api/discovery", "").await
-}
-pub async fn queue_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "queue", "Stage-Gate Review Queue", "Approve or reject lifecycle stage and autonomy level promotion requests.", "/api/gates", "").await
-}
-pub async fn vendors_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "vendors", "Third-Party Vendor Assessments", "Review vendor model cards, data residency, zero-data-retention, and exit plans.", "/api/vendors", "").await
-}
-pub async fn evidence_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "evidence", "Evidence Repository", "Upload and verify governance evidence files and links.", "/api/evidence", "").await
-}
-pub async fn integrations_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "integrations", "Integrations, Telemetry Keys & Alerts", "Manage scoped Bearer telemetry API keys, Webhooks, and Telegram Bot alert rules.", "/api/alerts", "").await
-}
-pub async fn audit_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "audit", "Immutable Hash-Chained Audit Log", "Verify SHA-256 hash chain integrity across all governance actions.", "/api/audit", "").await
-}
-pub async fn admin_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "admin", "Admin Configuration", "Manage risk appetite, financial defaults, rubrics, users, and BYO-AI provider settings.", "/api/admin/config", "").await
-}
-pub async fn security_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "security", "Account Security (MFA & Passkeys)", "Configure TOTP two-factor authentication, WebAuthn passkeys, and password rotation.", "/api/auth/security", "").await
-}
+
+page_template!(FrameTemplate, "frame.html", frame_page, "frame");
+page_template!(AaefTemplate, "aaef.html", aaef_page, "aaef");
+page_template!(RisksTemplate, "risks.html", risks_page, "risks");
+page_template!(ComplianceTemplate, "compliance.html", compliance_page, "compliance");
+page_template!(RoiTemplate, "roi.html", roi_page, "roi");
+page_template!(AssuranceTemplate, "assurance.html", assurance_page, "assurance");
+page_template!(ShadowAiTemplate, "shadow_ai.html", shadow_ai_page, "shadow-ai");
+page_template!(QueueTemplate, "queue.html", queue_page, "queue");
+page_template!(VendorsTemplate, "vendors.html", vendors_page, "vendors");
+page_template!(EvidenceTemplate, "evidence.html", evidence_page, "evidence");
+page_template!(IntegrationsTemplate, "integrations.html", integrations_page, "integrations");
+page_template!(AuditTemplate, "audit.html", audit_page, "audit");
+page_template!(AdminTemplate, "admin.html", admin_page, "admin");
+page_template!(SecurityTemplate, "security.html", security_page, "security");
+
 pub async fn manual_page(State(s): State<AppState>, jar: CookieJar) -> Response {
     render_module(&s, &jar, "manual", "Aegis User Manual", "Operational guide for FRAME assessments, AAEF appraisals, risk appetite, and runtime telemetry.", "", "<div class='prose max-w-none'><h3 class='font-semibold mb-2'>Quick Reference</h3><ul class='list-disc pl-5 space-y-1'><li><strong>FRAME</strong>: Focus, Roles, Authority, Metrics, Evaluation (0-4 maturity).</li><li><strong>AAEF</strong>: Task Competence, Judgement Quality, Boundary Adherence (binary), Collaboration, Improvement Trajectory.</li><li><strong>Telemetry Ingestion</strong>: <code>POST /api/telemetry/ingest</code>, <code>POST /api/telemetry/pydantic</code>, <code>POST /api/telemetry/mcp-a2a</code>.</li><li><strong>Runtime Gate</strong>: <code>GET /api/assets/:id/gate</code> returns <code>ALLOW</code>, <code>RESTRICTED</code>, or <code>SUSPENDED</code>.</li></ul></div>").await
 }

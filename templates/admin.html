@@ -1,0 +1,413 @@
+{% extends "base.html" %}
+{% block title %}Admin &amp; Governance Configuration | Aegis{% endblock %}
+{% block page_title %}Administration &amp; Governance Configuration{% endblock %}
+{% block content %}
+<p class="text-sm text-slate-600 mb-5">Edit risk appetite thresholds, financial defaults, BYO-AI provider settings, users, business units, alerts, and telemetry keys without code changes.</p>
+
+<div id="adminToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
+
+<!-- Tabs -->
+<div class="flex flex-wrap gap-2 border-b border-slate-200 mb-6 text-sm">
+  <button onclick="showTab('thresholds')" id="tab-btn-thresholds" class="tab-btn px-4 py-2 font-medium border-b-2 border-sky-700 text-sky-700">Thresholds &amp; Cadence</button>
+  <button onclick="showTab('ai')" id="tab-btn-ai" class="tab-btn px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">BYO-AI Insights</button>
+  <button onclick="showTab('users')" id="tab-btn-users" class="tab-btn px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">Users &amp; Roles</button>
+  <button onclick="showTab('bus')" id="tab-btn-bus" class="tab-btn px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">Business Units</button>
+  <button onclick="showTab('rubrics')" id="tab-btn-rubrics" class="tab-btn px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">FRAME &amp; AAEF Rules</button>
+</div>
+
+<!-- Tab 1: Thresholds & Cadence -->
+<div id="tab-thresholds" class="tab-panel grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-1">Risk Appetite Thresholds</h2>
+    <p class="text-xs text-slate-500 mb-4">Residual risk score thresholds (Likelihood &times; Impact, 1 to 25) triggering appetite breach alerts.</p>
+    <form id="riskAppetiteForm" class="space-y-3 text-sm">
+      <div>
+        <label class="block text-xs font-medium text-slate-600 mb-1">Max Acceptable Residual Score</label>
+        <input type="number" id="raMax" min="1" max="25" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="12" />
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-600 mb-1">Critical Threshold</label>
+        <input type="number" id="raCritical" min="1" max="25" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="16" />
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-600 mb-1">Escalate to Board Score</label>
+        <input type="number" id="raBoard" min="1" max="25" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="20" />
+      </div>
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">Save Risk Appetite</button>
+    </form>
+  </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-1">Financial Defaults (ROI &amp; NPV)</h2>
+    <p class="text-xs text-slate-500 mb-4">Default currency, USD/SGD exchange rate, and NPV discount parameters.</p>
+    <form id="financialForm" class="space-y-3 text-sm">
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Default Currency</label>
+          <select id="finCurrency" class="w-full px-3 py-2 border border-slate-300 rounded-md">
+            <option value="SGD">SGD</option>
+            <option value="USD">USD</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">USD to SGD Rate</label>
+          <input type="number" step="0.01" id="finRate" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="1.34" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">NPV Discount Rate (Annual)</label>
+          <input type="number" step="0.01" id="finDiscount" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="0.08" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">NPV Horizon (Quarters)</label>
+          <input type="number" id="finHorizon" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="12" />
+        </div>
+      </div>
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">Save Financial Defaults</button>
+    </form>
+  </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm lg:col-span-2">
+    <h2 class="font-semibold text-slate-800 mb-1">Governance Cadence</h2>
+    <p class="text-xs text-slate-500 mb-4">Role review expiry and AAEF improvement trajectory delta thresholds.</p>
+    <form id="cadenceForm" class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end text-sm">
+      <div>
+        <label class="block text-xs font-medium text-slate-600 mb-1">Role Review Max Age (Days)</label>
+        <input type="number" id="cadRoleDays" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="180" />
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-600 mb-1">Trajectory Delta Threshold</label>
+        <input type="number" step="0.05" id="cadDelta" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="0.25" />
+      </div>
+      <div>
+        <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">Save Governance Cadence</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Tab 2: BYO-AI Insights -->
+<div id="tab-ai" class="tab-panel hidden">
+  <div class="bg-white rounded-lg border border-slate-200 p-6 shadow-sm max-w-2xl">
+    <h2 class="font-semibold text-slate-800 mb-1">Bring Your Own AI (BYO-AI) Provider</h2>
+    <p class="text-xs text-slate-500 mb-4">Configure OpenRouter, Google Gemini, Anthropic Claude, OpenAI, or a Custom OpenAI-compatible endpoint (Ollama, LiteLLM, vLLM). API keys are encrypted at rest with AES-256-GCM.</p>
+    <form id="aiConfigForm" class="space-y-4 text-sm">
+      <label class="flex items-center gap-2 font-medium text-slate-700">
+        <input type="checkbox" id="aiEnabled" class="rounded border-slate-300" />
+        <span>Enable AI Governance Insights</span>
+      </label>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Provider</label>
+          <select id="aiProvider" class="w-full px-3 py-2 border border-slate-300 rounded-md">
+            <option value="OPENROUTER">OpenRouter</option>
+            <option value="GEMINI">Google Gemini</option>
+            <option value="ANTHROPIC">Anthropic Claude</option>
+            <option value="OPENAI">OpenAI</option>
+            <option value="CUSTOM_OPENAI">Custom OpenAI-Compatible</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Model</label>
+          <input type="text" id="aiModel" class="w-full px-3 py-2 border border-slate-300 rounded-md" placeholder="openai/gpt-4o-mini" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Custom Base URL (if Custom)</label>
+          <input type="url" id="aiBaseUrl" class="w-full px-3 py-2 border border-slate-300 rounded-md" placeholder="http://localhost:11434/v1" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Temperature (0.0 - 1.0)</label>
+          <input type="number" step="0.1" min="0" max="1" id="aiTemp" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="0.2" />
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-600 mb-1">API Key <span id="aiKeyStatus" class="text-slate-400 font-normal"></span></label>
+        <input type="password" id="aiKey" class="w-full px-3 py-2 border border-slate-300 rounded-md" placeholder="Leave blank to keep existing key" />
+      </div>
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">Save AI Provider Config</button>
+    </form>
+  </div>
+</div>
+
+<!-- Tab 3: Users & Roles -->
+<div id="tab-users" class="tab-panel hidden space-y-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">Create User</h2>
+    <form id="createUserForm" class="grid grid-cols-1 md:grid-cols-5 gap-3 text-sm">
+      <input type="text" id="uName" required placeholder="Full Name" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="email" id="uEmail" required placeholder="Email" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="password" id="uPass" required placeholder="Initial Password" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <select id="uRole" class="px-3 py-2 border border-slate-300 rounded-md">
+        <option value="ASSET_OWNER">Asset Owner</option>
+        <option value="ASSESSOR">Assessor</option>
+        <option value="GOVERNANCE_OFFICE">Governance Office</option>
+        <option value="ADMIN">Admin</option>
+        <option value="EXECUTIVE">Executive</option>
+        <option value="AUDITOR">Auditor</option>
+      </select>
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">+ Add User</button>
+    </form>
+  </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <table class="w-full text-sm text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+        <tr>
+          <th class="px-4 py-3">Name</th>
+          <th class="px-4 py-3">Email</th>
+          <th class="px-4 py-3">Role</th>
+          <th class="px-4 py-3">Status</th>
+          <th class="px-4 py-3">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="usersTableBody" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Tab 4: Business Units -->
+<div id="tab-bus" class="tab-panel hidden space-y-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">Add Business Unit</h2>
+    <form id="createBuForm" class="grid grid-cols-1 md:grid-cols-5 gap-3 text-sm">
+      <input type="text" id="buCode" required placeholder="Code (e.g. SG-FIN)" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="text" id="buName" required placeholder="Business Unit Name" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="text" id="buCountry" required placeholder="Country" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="text" id="buHead" placeholder="Head Name" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">+ Add BU</button>
+    </form>
+  </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <table class="w-full text-sm text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+        <tr>
+          <th class="px-4 py-3">Code</th>
+          <th class="px-4 py-3">Name</th>
+          <th class="px-4 py-3">Country</th>
+          <th class="px-4 py-3">Head</th>
+        </tr>
+      </thead>
+      <tbody id="buTableBody" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Tab 5: FRAME & AAEF Rules -->
+<div id="tab-rubrics" class="tab-panel hidden space-y-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">AAEF Performance Profiles</h2>
+    <div id="profilesList" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+  </div>
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">FRAME Maturity Criteria (0 - 4)</h2>
+    <div id="criteriaList" class="space-y-3"></div>
+  </div>
+</div>
+
+<script>
+  function toast(msg, ok = true) {
+    const el = document.getElementById('adminToast');
+    el.textContent = msg;
+    el.className = ok
+      ? 'mb-4 px-4 py-2.5 rounded-md text-sm font-medium bg-emerald-50 border border-emerald-200 text-emerald-800'
+      : 'mb-4 px-4 py-2.5 rounded-md text-sm font-medium bg-red-50 border border-red-200 text-red-800';
+  }
+
+  function showTab(name) {
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+    document.getElementById('tab-' + name).classList.remove('hidden');
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      b.classList.remove('border-sky-700', 'text-sky-700');
+      b.classList.add('border-transparent', 'text-slate-600');
+    });
+    const btn = document.getElementById('tab-btn-' + name);
+    btn.classList.add('border-sky-700', 'text-sky-700');
+    btn.classList.remove('border-transparent', 'text-slate-600');
+  }
+
+  async function loadAdminData() {
+    const [cfgRes, aiRes, usrRes, buRes] = await Promise.all([
+      fetch('/api/admin/config'),
+      fetch('/api/ai/config'),
+      fetch('/api/admin/users'),
+      fetch('/api/admin/business-units'),
+    ]);
+
+    if (cfgRes.ok) {
+      const cfgData = await cfgRes.json();
+      const map = Object.fromEntries((cfgData.configs || []).map(c => [c.key, c.valueJson]));
+      if (map.RISK_APPETITE) {
+        document.getElementById('raMax').value = map.RISK_APPETITE.maxAcceptableResidualScore ?? 12;
+        document.getElementById('raCritical').value = map.RISK_APPETITE.criticalThreshold ?? 16;
+        document.getElementById('raBoard').value = map.RISK_APPETITE.escalateToBoardScore ?? 20;
+      }
+      if (map.FINANCIAL_DEFAULTS) {
+        document.getElementById('finCurrency').value = map.FINANCIAL_DEFAULTS.defaultCurrency ?? 'SGD';
+        document.getElementById('finRate').value = map.FINANCIAL_DEFAULTS.usdToSgdRate ?? 1.34;
+        document.getElementById('finDiscount').value = map.FINANCIAL_DEFAULTS.npvDiscountRate ?? 0.08;
+        document.getElementById('finHorizon').value = map.FINANCIAL_DEFAULTS.npvHorizonQuarters ?? 12;
+      }
+      if (map.GOVERNANCE_CADENCE) {
+        document.getElementById('cadRoleDays').value = map.GOVERNANCE_CADENCE.roleReviewMaxAgeDays ?? 180;
+        document.getElementById('cadDelta').value = map.GOVERNANCE_CADENCE.trajectoryDeltaThreshold ?? 0.25;
+      }
+
+      document.getElementById('profilesList').innerHTML = (cfgData.profiles || []).map(p => `
+        <div class="p-4 border border-slate-200 rounded-md">
+          <div class="flex items-center justify-between mb-1">
+            <span class="font-semibold text-slate-800">${p.name}</span>
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-slate-100">${p.code}</span>
+          </div>
+          <p class="text-xs text-slate-600 mb-2">${p.governanceConsequence}</p>
+          <div class="text-xs text-slate-500">Min Avg: <strong>${p.ruleConfigJson.minAvgScore ?? 0}</strong> | Min Dim: <strong>${p.ruleConfigJson.minDimensionScore ?? 0}</strong> | Max Breaches: <strong>${p.ruleConfigJson.maxOpenBreaches ?? 0}</strong></div>
+        </div>
+      `).join('');
+
+      document.getElementById('criteriaList').innerHTML = (cfgData.criteria || []).map(c => `
+        <div class="p-3 border border-slate-200 rounded-md flex items-center justify-between">
+          <div>
+            <span class="text-xs font-semibold px-2 py-0.5 rounded bg-sky-50 text-sky-800 mr-2">${c.dimension}</span>
+            <span class="font-medium text-slate-800 text-sm">${c.code}: ${c.title}</span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    if (aiRes.ok) {
+      const { config } = await aiRes.json();
+      document.getElementById('aiEnabled').checked = Boolean(config.enabled);
+      document.getElementById('aiProvider').value = config.provider || 'OPENROUTER';
+      document.getElementById('aiModel').value = config.model || '';
+      document.getElementById('aiBaseUrl').value = config.baseUrl || '';
+      document.getElementById('aiTemp').value = config.temperature ?? 0.2;
+      document.getElementById('aiKeyStatus').textContent = config.hasApiKey ? `(Configured: ${config.maskedKey})` : '(Not configured)';
+    }
+
+    if (usrRes.ok) {
+      const { users } = await usrRes.json();
+      document.getElementById('usersTableBody').innerHTML = (users || []).map(u => `
+        <tr class="hover:bg-slate-50">
+          <td class="px-4 py-3 font-medium">${u.name}</td>
+          <td class="px-4 py-3 text-slate-600">${u.email}</td>
+          <td class="px-4 py-3 text-xs font-mono">${u.role}</td>
+          <td class="px-4 py-3"><span class="px-2 py-0.5 text-xs rounded ${u.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}">${u.isActive ? 'Active' : 'Disabled'}</span></td>
+          <td class="px-4 py-3"><button onclick="toggleUser('${u.id}', ${!u.isActive})" class="text-xs text-sky-700 hover:underline">${u.isActive ? 'Disable' : 'Enable'}</button></td>
+        </tr>
+      `).join('');
+    }
+
+    if (buRes.ok) {
+      const { businessUnits } = await buRes.json();
+      document.getElementById('buTableBody').innerHTML = (businessUnits || []).map(b => `
+        <tr class="hover:bg-slate-50">
+          <td class="px-4 py-3 font-mono text-xs">${b.code}</td>
+          <td class="px-4 py-3 font-medium">${b.name}</td>
+          <td class="px-4 py-3 text-slate-600">${b.country}</td>
+          <td class="px-4 py-3 text-slate-600">${b.headName || '-'}</td>
+        </tr>
+      `).join('');
+    }
+  }
+
+  async function saveConfig(key, valueJson) {
+    const res = await fetch('/api/admin/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, valueJson }),
+    });
+    if (res.ok) toast(`Saved ${key} configuration.`);
+    else toast('Failed to save configuration.', false);
+  }
+
+  document.getElementById('riskAppetiteForm').addEventListener('submit', e => {
+    e.preventDefault();
+    saveConfig('RISK_APPETITE', {
+      maxAcceptableResidualScore: Number(document.getElementById('raMax').value),
+      criticalThreshold: Number(document.getElementById('raCritical').value),
+      escalateToBoardScore: Number(document.getElementById('raBoard').value),
+    });
+  });
+
+  document.getElementById('financialForm').addEventListener('submit', e => {
+    e.preventDefault();
+    saveConfig('FINANCIAL_DEFAULTS', {
+      defaultCurrency: document.getElementById('finCurrency').value,
+      supportedCurrencies: ['SGD', 'USD'],
+      usdToSgdRate: Number(document.getElementById('finRate').value),
+      npvDiscountRate: Number(document.getElementById('finDiscount').value),
+      npvHorizonQuarters: Number(document.getElementById('finHorizon').value),
+    });
+  });
+
+  document.getElementById('cadenceForm').addEventListener('submit', e => {
+    e.preventDefault();
+    saveConfig('GOVERNANCE_CADENCE', {
+      roleReviewMaxAgeDays: Number(document.getElementById('cadRoleDays').value),
+      trajectoryDeltaThreshold: Number(document.getElementById('cadDelta').value),
+    });
+  });
+
+  document.getElementById('aiConfigForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const res = await fetch('/api/ai/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        enabled: document.getElementById('aiEnabled').checked,
+        provider: document.getElementById('aiProvider').value,
+        model: document.getElementById('aiModel').value,
+        baseUrl: document.getElementById('aiBaseUrl').value,
+        apiKey: document.getElementById('aiKey').value,
+        temperature: Number(document.getElementById('aiTemp').value),
+      }),
+    });
+    if (res.ok) {
+      toast('Saved BYO-AI provider settings.');
+      loadAdminData();
+    } else toast('Failed to save AI provider settings.', false);
+  });
+
+  document.getElementById('createUserForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const res = await fetch('/api/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: document.getElementById('uName').value,
+        email: document.getElementById('uEmail').value,
+        password: document.getElementById('uPass').value,
+        roleCode: document.getElementById('uRole').value,
+      }),
+    });
+    if (res.ok) { toast('User created.'); e.target.reset(); loadAdminData(); }
+    else toast('Failed to create user.', false);
+  });
+
+  async function toggleUser(id, isActive) {
+    const res = await fetch('/api/admin/users', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, isActive }),
+    });
+    if (res.ok) { toast('User updated.'); loadAdminData(); }
+  }
+
+  document.getElementById('createBuForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const res = await fetch('/api/admin/business-units', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: document.getElementById('buCode').value,
+        name: document.getElementById('buName').value,
+        country: document.getElementById('buCountry').value,
+        headName: document.getElementById('buHead').value || null,
+      }),
+    });
+    if (res.ok) { toast('Business Unit added.'); e.target.reset(); loadAdminData(); }
+    else toast('Failed to add Business Unit.', false);
+  });
+
+  loadAdminData();
+</script>
+{% endblock %}

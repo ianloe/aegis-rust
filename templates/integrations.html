@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}API &amp; Integrations | Aegis{% endblock %}
+{% block page_title %}API &amp; Integrations{% endblock %}
+{% block content %}
+<p class="text-sm text-slate-600 mb-5">Manage Telemetry Ingestion Bearer API keys, automated Slack/Teams webhooks, Telegram Bot alerts, and Governance Digests.</p>
+
+<div id="intToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
+<div id="newKeyBanner" class="hidden mb-4 p-4 rounded-md bg-amber-50 border border-amber-300 text-amber-900 text-sm">
+  <div class="font-semibold mb-1">Copy your new Telemetry API Key now (shown only once):</div>
+  <code id="newKeyValue" class="block bg-white px-3 py-2 rounded border border-amber-200 font-mono text-xs select-all"></code>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+  <!-- Create Telemetry Key -->
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-1">Issue Telemetry API Key</h2>
+    <p class="text-xs text-slate-500 mb-4">Used by production AI agents, PydanticAI / Logfire, and MCP/A2A gateways (<code>POST /api/telemetry/ingest</code>).</p>
+    <form id="createKeyForm" class="space-y-3 text-sm">
+      <input type="text" id="kName" required placeholder="Key Name (e.g. Prod Agent Gateway)" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="text" id="kAssets" value="*" placeholder="Allowed Asset Codes (comma-separated or *)" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">+ Generate Bearer Key</button>
+    </form>
+  </div>
+
+  <!-- Governance Digest -->
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+    <div>
+      <h2 class="font-semibold text-slate-800 mb-1">Governance Digest Scanner</h2>
+      <p class="text-xs text-slate-500 mb-4">Scan for residual risk appetite breaches, overdue remediation actions, and overdue AAEF appraisals, and dispatch alerts across configured channels.</p>
+    </div>
+    <div>
+      <button onclick="runDigest()" class="px-4 py-2 bg-slate-900 text-white rounded-md hover:bg-slate-800 text-xs font-medium">Run Governance Digest Now</button>
+    </div>
+  </div>
+</div>
+
+<!-- Telemetry Keys Table -->
+<div class="bg-white rounded-lg border border-slate-200 shadow-sm mb-6 overflow-x-auto">
+  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Issued Telemetry API Keys</div>
+  <table class="w-full text-sm text-left">
+    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-2.5">Name</th>
+        <th class="px-4 py-2.5">Prefix</th>
+        <th class="px-4 py-2.5">Scope</th>
+        <th class="px-4 py-2.5">Status</th>
+        <th class="px-4 py-2.5">Actions</th>
+      </tr>
+    </thead>
+    <tbody id="keysTable" class="divide-y divide-slate-100"></tbody>
+  </table>
+</div>
+
+<!-- Alert Rules Table -->
+<div class="bg-white rounded-lg border border-slate-200 shadow-sm mb-6 overflow-x-auto">
+  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Event-Driven Alert Rules</div>
+  <table class="w-full text-sm text-left">
+    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-2.5">Event</th>
+        <th class="px-4 py-2.5">Channel</th>
+        <th class="px-4 py-2.5">Webhook / Telegram Target</th>
+        <th class="px-4 py-2.5">Enabled</th>
+        <th class="px-4 py-2.5">Save</th>
+      </tr>
+    </thead>
+    <tbody id="rulesTable" class="divide-y divide-slate-100"></tbody>
+  </table>
+</div>
+
+<script>
+  function intToast(msg, ok = true) {
+    const el = document.getElementById('intToast');
+    el.textContent = msg;
+    el.className = ok
+      ? 'mb-4 px-4 py-2.5 rounded-md text-sm font-medium bg-emerald-50 border border-emerald-200 text-emerald-800'
+      : 'mb-4 px-4 py-2.5 rounded-md text-sm font-medium bg-red-50 border border-red-200 text-red-800';
+  }
+
+  async function loadIntegrations() {
+    const [keysRes, alertsRes] = await Promise.all([
+      fetch('/api/telemetry/keys'),
+      fetch('/api/alerts'),
+    ]);
+
+    if (keysRes.ok) {
+      const { keys } = await keysRes.json();
+      document.getElementById('keysTable').innerHTML = (keys || []).map(k => `
+        <tr>
+          <td class="px-4 py-3 font-medium">${k.name}</td>
+          <td class="px-4 py-3 font-mono text-xs">${k.keyPrefix}...</td>
+          <td class="px-4 py-3 text-xs">${(k.allowedAssetCodes || []).join(', ')}</td>
+          <td class="px-4 py-3"><span class="px-2 py-0.5 text-xs rounded ${k.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}">${k.isActive ? 'Active' : 'Revoked'}</span></td>
+          <td class="px-4 py-3 space-x-2 text-xs">
+            <button onclick="toggleKey('${k.id}', ${!k.isActive})" class="text-sky-700 hover:underline">${k.isActive ? 'Revoke' : 'Activate'}</button>
+            <button onclick="deleteKey('${k.id}')" class="text-red-600 hover:underline">Delete</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    if (alertsRes.ok) {
+      const { rules } = await alertsRes.json();
+      document.getElementById('rulesTable').innerHTML = (rules || []).map(r => `
+        <tr>
+          <td class="px-4 py-3">
+            <div class="font-medium text-slate-800">${r.label}</div>
+            <div class="text-xs text-slate-500">${r.eventType}</div>
+          </td>
+          <td class="px-4 py-3">
+            <select id="ch-${r.id}" class="px-2 py-1 border border-slate-300 rounded text-xs">
+              <option value="IN_APP" ${r.channel === 'IN_APP' ? 'selected' : ''}>IN_APP</option>
+              <option value="WEBHOOK" ${r.channel === 'WEBHOOK' ? 'selected' : ''}>WEBHOOK</option>
+              <option value="TELEGRAM" ${r.channel === 'TELEGRAM' ? 'selected' : ''}>TELEGRAM</option>
+            </select>
+          </td>
+          <td class="px-4 py-3 space-y-1">
+            <input type="text" id="wh-${r.id}" placeholder="Webhook URL or Bot Token" class="w-full px-2 py-1 border border-slate-300 rounded text-xs" />
+            <input type="text" id="tg-${r.id}" value="${r.telegramChatId || ''}" placeholder="Telegram Chat ID" class="w-full px-2 py-1 border border-slate-300 rounded text-xs" />
+          </td>
+          <td class="px-4 py-3">
+            <input type="checkbox" id="en-${r.id}" ${r.isEnabled ? 'checked' : ''} />
+          </td>
+          <td class="px-4 py-3">
+            <button onclick="saveRule('${r.id}')" class="px-3 py-1 bg-sky-700 text-white rounded text-xs">Save</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+  }
+
+  document.getElementById('createKeyForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const codes = document.getElementById('kAssets').value.split(',').map(s => s.trim()).filter(Boolean);
+    const res = await fetch('/api/telemetry/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: document.getElementById('kName').value, allowedAssetCodes: codes }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      document.getElementById('newKeyValue').textContent = data.key.rawKey;
+      document.getElementById('newKeyBanner').classList.remove('hidden');
+      e.target.reset();
+      loadIntegrations();
+    } else intToast('Failed to generate key.', false);
+  });
+
+  async function toggleKey(id, isActive) {
+    await fetch('/api/telemetry/keys', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, isActive }),
+    });
+    loadIntegrations();
+  }
+
+  async function deleteKey(id) {
+    await fetch('/api/telemetry/keys?id=' + encodeURIComponent(id), { method: 'DELETE' });
+    loadIntegrations();
+  }
+
+  async function saveRule(id) {
+    const body = {
+      id,
+      isEnabled: document.getElementById('en-' + id).checked,
+      channel: document.getElementById('ch-' + id).value,
+      telegramChatId: document.getElementById('tg-' + id).value,
+    };
+    const wh = document.getElementById('wh-' + id).value.trim();
+    if (wh) body.webhookUrl = wh;
+    const res = await fetch('/api/alerts', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) intToast('Alert rule saved.');
+    else intToast('Failed to save alert rule.', false);
+  }
+
+  async function runDigest() {
+    const res = await fetch('/api/alerts', { method: 'POST' });
+    const data = await res.json();
+    if (res.ok) {
+      intToast(`Digest complete: ${data.digest.appetiteBreaches} risk breaches, ${data.digest.overdueActions} overdue actions, ${data.digest.overdueAppraisals} overdue appraisals.`);
+    } else intToast('Failed to run digest.', false);
+  }
+
+  loadIntegrations();
+</script>
+{% endblock %}

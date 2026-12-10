@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Audit Log | Aegis{% endblock %}
+{% block page_title %}Immutable Hash-Chained Audit Log{% endblock %}
+{% block content %}
+<div id="chainBanner" class="mb-4 p-4 rounded-lg border text-sm font-medium">Verifying SHA-256 hash chain...</div>
+
+<div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+  <table class="w-full text-sm text-left">
+    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-2.5">Timestamp</th>
+        <th class="px-4 py-2.5">Actor</th>
+        <th class="px-4 py-2.5">Action</th>
+        <th class="px-4 py-2.5">Entity</th>
+        <th class="px-4 py-2.5">SHA-256 Hash</th>
+      </tr>
+    </thead>
+    <tbody id="auditTable" class="divide-y divide-slate-100"></tbody>
+  </table>
+</div>
+
+<script>
+  async function loadAudit() {
+    const res = await fetch('/api/audit');
+    if (!res.ok) return;
+    const data = await res.json();
+    const banner = document.getElementById('chainBanner');
+    if (data.verification?.valid) {
+      banner.className = 'mb-4 p-4 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm font-medium';
+      banner.textContent = `Audit Chain Verified: ${data.verification.checked} hash-chained entries intact.`;
+    } else {
+      banner.className = 'mb-4 p-4 rounded-lg border border-red-200 bg-red-50 text-red-800 text-sm font-medium';
+      banner.textContent = `Audit Chain Broken at entry: ${data.verification?.brokenEntryId}`;
+    }
+
+    document.getElementById('auditTable').innerHTML = (data.entries || []).map(e => `
+      <tr>
+        <td class="px-4 py-2.5 text-xs text-slate-500">${new Date(e.createdAt).toLocaleString()}</td>
+        <td class="px-4 py-2.5 text-xs">${e.actorEmail}</td>
+        <td class="px-4 py-2.5 text-xs font-semibold">${e.action}</td>
+        <td class="px-4 py-2.5 text-xs">${e.entityType}:${e.entityId}</td>
+        <td class="px-4 py-2.5 font-mono text-[11px] text-slate-400 truncate max-w-[180px]">${e.entryHash || '-'}</td>
+      </tr>
+    `).join('');
+  }
+  loadAudit();
+</script>
+{% endblock %}

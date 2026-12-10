@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Enterprise Assurance | Aegis{% endblock %}
+{% block page_title %}Enterprise Assurance Suite (AI-BOM, Lineage, Evals, MCP &amp; A2A){% endblock %}
+{% block content %}
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-2">AI Bill of Materials (AI-BOM)</h2>
+    <div id="bomList" class="space-y-2 text-xs"></div>
+  </div>
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-2">Data Lineage &amp; RAG Sources</h2>
+    <div id="dsList" class="space-y-2 text-xs"></div>
+  </div>
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-2">Red-Team &amp; Safety Evals</h2>
+    <div id="evalList" class="space-y-2 text-xs"></div>
+  </div>
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-2">Policy Exceptions / Waivers</h2>
+    <div id="excList" class="space-y-2 text-xs"></div>
+  </div>
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-2">MCP Server Policies</h2>
+    <div id="mcpList" class="space-y-2 text-xs"></div>
+  </div>
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-2">A2A Peer Trust Links</h2>
+    <div id="a2aList" class="space-y-2 text-xs"></div>
+  </div>
+</div>
+
+<script>
+  async function loadAssurance() {
+    const res = await fetch('/api/assurance');
+    if (!res.ok) return;
+    const d = await res.json();
+    const empty = '<div class="text-slate-400">None recorded.</div>';
+    document.getElementById('bomList').innerHTML = (d.bom || []).map(x => `<div class="p-2 bg-slate-50 rounded border"><strong>${x.name}</strong> v${x.version} (${x.componentType})</div>`).join('') || empty;
+    document.getElementById('dsList').innerHTML = (d.dataSources || []).map(x => `<div class="p-2 bg-slate-50 rounded border"><strong>${x.sourceName}</strong> (${x.classification})</div>`).join('') || empty;
+    document.getElementById('evalList').innerHTML = (d.evals || []).map(x => `<div class="p-2 bg-slate-50 rounded border"><strong>${x.suiteName}</strong>: ${x.passRate}% (${x.passed ? 'PASS' : 'FAIL'})</div>`).join('') || empty;
+    document.getElementById('excList').innerHTML = (d.exceptions || []).map(x => `<div class="p-2 bg-slate-50 rounded border"><strong>${x.title}</strong> (${x.status})</div>`).join('') || empty;
+    document.getElementById('mcpList').innerHTML = (d.mcpPolicies || []).map(x => `<div class="p-2 bg-slate-50 rounded border"><strong>${x.serverName}</strong>: ${(x.allowedTools || []).join(', ')}</div>`).join('') || empty;
+    document.getElementById('a2aList').innerHTML = (d.a2aLinks || []).map(x => `<div class="p-2 bg-slate-50 rounded border"><strong>${x.targetName}</strong> (maxHop: ${x.maxHopDepth})</div>`).join('') || empty;
+  }
+  loadAssurance();
+</script>
+{% endblock %}

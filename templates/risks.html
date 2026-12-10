@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% block title %}Risks &amp; Incidents | Aegis{% endblock %}
+{% block page_title %}5x5 Risk Register, Controls &amp; Incidents{% endblock %}
+{% block content %}
+<div class="flex justify-end gap-2 mb-4">
+  <a href="/api/risks/export" class="px-3 py-1.5 text-xs border border-slate-300 bg-white rounded hover:bg-slate-50">Export Risks CSV</a>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+  <!-- Create Risk -->
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">Log New Risk</h2>
+    <form id="riskForm" class="space-y-3 text-sm">
+      <div class="grid grid-cols-2 gap-3">
+        <select id="rAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+        <select id="rCat" class="px-3 py-2 border border-slate-300 rounded-md">
+          <option value="OPERATIONAL">OPERATIONAL</option>
+          <option value="SECURITY">SECURITY</option>
+          <option value="PRIVACY">PRIVACY</option>
+          <option value="SAFETY">SAFETY</option>
+          <option value="REGULATORY">REGULATORY</option>
+          <option value="BIAS_FAIRNESS">BIAS_FAIRNESS</option>
+          <option value="MODEL_DRIFT">MODEL_DRIFT</option>
+        </select>
+      </div>
+      <input type="text" id="rTitle" required placeholder="Risk Title" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      <div class="grid grid-cols-4 gap-2 text-xs">
+        <div><label>Inh L (1-5)</label><input type="number" id="rInhL" min="1" max="5" value="4" class="w-full px-2 py-1 border rounded" /></div>
+        <div><label>Inh I (1-5)</label><input type="number" id="rInhI" min="1" max="5" value="4" class="w-full px-2 py-1 border rounded" /></div>
+        <div><label>Res L (1-5)</label><input type="number" id="rResL" min="1" max="5" value="3" class="w-full px-2 py-1 border rounded" /></div>
+        <div><label>Res I (1-5)</label><input type="number" id="rResI" min="1" max="5" value="3" class="w-full px-2 py-1 border rounded" /></div>
+      </div>
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium">+ Add Risk</button>
+    </form>
+  </div>
+
+  <!-- Log Incident -->
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">Log Incident / Near Miss</h2>
+    <form id="incForm" class="space-y-3 text-sm">
+      <div class="grid grid-cols-2 gap-3">
+        <select id="iAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+        <select id="iSev" class="px-3 py-2 border border-slate-300 rounded-md">
+          <option value="MEDIUM">MEDIUM</option>
+          <option value="HIGH">HIGH</option>
+          <option value="CRITICAL">CRITICAL</option>
+          <option value="LOW">LOW</option>
+        </select>
+      </div>
+      <input type="text" id="iTitle" required placeholder="Incident Title" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      <button type="submit" class="px-4 py-2 bg-amber-700 text-white rounded-md text-xs font-medium">+ Log Incident</button>
+    </form>
+  </div>
+</div>
+
+<!-- Risk Register Table -->
+<div class="bg-white rounded-lg border border-slate-200 shadow-sm mb-6 overflow-x-auto">
+  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Risk Register</div>
+  <table class="w-full text-sm text-left">
+    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-2.5">Code</th>
+        <th class="px-4 py-2.5">Asset</th>
+        <th class="px-4 py-2.5">Title</th>
+        <th class="px-4 py-2.5">Category</th>
+        <th class="px-4 py-2.5">Residual Score</th>
+        <th class="px-4 py-2.5">Appetite</th>
+        <th class="px-4 py-2.5">Status</th>
+      </tr>
+    </thead>
+    <tbody id="risksTable" class="divide-y divide-slate-100"></tbody>
+  </table>
+</div>
+
+<!-- Incidents Table -->
+<div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Incidents &amp; Near Misses</div>
+  <table class="w-full text-sm text-left">
+    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-2.5">Code</th>
+        <th class="px-4 py-2.5">Asset</th>
+        <th class="px-4 py-2.5">Title</th>
+        <th class="px-4 py-2.5">Severity</th>
+        <th class="px-4 py-2.5">Status</th>
+      </tr>
+    </thead>
+    <tbody id="incidentsTable" class="divide-y divide-slate-100"></tbody>
+  </table>
+</div>
+
+<script>
+  async function loadRisks() {
+    const [aRes, rRes, iRes] = await Promise.all([
+      fetch('/api/assets'),
+      fetch('/api/risks'),
+      fetch('/api/incidents'),
+    ]);
+    if (aRes.ok) {
+      const { assets } = await aRes.json();
+      const opts = (assets || []).map(a => `<option value="${a.id}">${a.assetCode} - ${a.name}</option>`).join('');
+      document.getElementById('rAsset').innerHTML = opts;
+      document.getElementById('iAsset').innerHTML = opts;
+    }
+    if (rRes.ok) {
+      const { risks } = await rRes.json();
+      document.getElementById('risksTable').innerHTML = (risks || []).map(r => `
+        <tr>
+          <td class="px-4 py-3 font-mono text-xs">${r.riskCode}</td>
+          <td class="px-4 py-3 text-xs">${r.asset?.assetCode || ''}</td>
+          <td class="px-4 py-3 font-medium">${r.title}</td>
+          <td class="px-4 py-3 text-xs">${r.category}</td>
+          <td class="px-4 py-3 font-bold">${r.evaluation?.residualScore}</td>
+          <td class="px-4 py-3 text-xs"><span class="px-2 py-0.5 rounded ${r.evaluation?.appetiteBreached ? 'bg-red-50 text-red-700 font-semibold' : 'bg-emerald-50 text-emerald-700'}">${r.evaluation?.appetiteBreached ? 'BREACH' : 'WITHIN'}</span></td>
+          <td class="px-4 py-3 text-xs">${r.status}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="7" class="px-4 py-4 text-slate-400 text-center">No risks recorded yet.</td></tr>';
+    }
+    if (iRes.ok) {
+      const { incidents } = await iRes.json();
+      document.getElementById('incidentsTable').innerHTML = (incidents || []).map(i => `
+        <tr>
+          <td class="px-4 py-3 font-mono text-xs">${i.incidentCode}</td>
+          <td class="px-4 py-3 text-xs">${i.asset?.assetCode || ''}</td>
+          <td class="px-4 py-3 font-medium">${i.title}</td>
+          <td class="px-4 py-3 text-xs font-semibold">${i.severity}</td>
+          <td class="px-4 py-3 text-xs">${i.status}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="5" class="px-4 py-4 text-slate-400 text-center">No incidents recorded yet.</td></tr>';
+    }
+  }
+
+  document.getElementById('riskForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const res = await fetch('/api/risks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        assetId: document.getElementById('rAsset').value,
+        category: document.getElementById('rCat').value,
+        title: document.getElementById('rTitle').value,
+        inherentLikelihood: Number(document.getElementById('rInhL').value),
+        inherentImpact: Number(document.getElementById('rInhI').value),
+        residualLikelihood: Number(document.getElementById('rResL').value),
+        residualImpact: Number(document.getElementById('rResI').value),
+      }),
+    });
+    if (res.ok) { e.target.reset(); loadRisks(); }
+  });
+
+  document.getElementById('incForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const res = await fetch('/api/incidents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        assetId: document.getElementById('iAsset').value,
+        severity: document.getElementById('iSev').value,
+        title: document.getElementById('iTitle').value,
+      }),
+    });
+    if (res.ok) { e.target.reset(); loadRisks(); }
+  });
+
+  loadRisks();
+</script>
+{% endblock %}

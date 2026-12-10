@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Value &amp; ROI | Aegis{% endblock %}
+{% block page_title %}Value Realisation, ROI &amp; Value-at-Risk{% endblock %}
+{% block content %}
+<div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6" id="roiKpis"></div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">Record Cost Item</h2>
+    <form id="costForm" class="space-y-3 text-sm">
+      <div class="grid grid-cols-2 gap-3">
+        <select id="cAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+        <select id="cCat" class="px-3 py-2 border border-slate-300 rounded-md">
+          <option value="INFERENCE_COMPUTE">INFERENCE_COMPUTE</option>
+          <option value="BUILD">BUILD</option>
+          <option value="LICENCE">LICENCE</option>
+          <option value="PEOPLE">PEOPLE</option>
+          <option value="GOVERNANCE">GOVERNANCE</option>
+        </select>
+      </div>
+      <div class="grid grid-cols-3 gap-2">
+        <input type="number" step="0.01" id="cAmt" required placeholder="Amount" class="px-3 py-2 border rounded" />
+        <select id="cCur" class="px-3 py-2 border rounded"><option value="SGD">SGD</option><option value="USD">USD</option></select>
+        <input type="text" id="cQ" value="2026-Q4" class="px-3 py-2 border rounded" />
+      </div>
+      <input type="text" id="cDesc" required placeholder="Description" class="w-full px-3 py-2 border rounded" />
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium">+ Add Cost</button>
+    </form>
+  </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">Record Benefit Item</h2>
+    <form id="benefitForm" class="space-y-3 text-sm">
+      <div class="grid grid-cols-2 gap-3">
+        <select id="bAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+        <select id="bConf" class="px-3 py-2 border border-slate-300 rounded-md">
+          <option value="MEASURED">MEASURED</option>
+          <option value="ESTIMATED">ESTIMATED</option>
+          <option value="ASSUMED">ASSUMED</option>
+        </select>
+      </div>
+      <div class="grid grid-cols-3 gap-2">
+        <input type="number" step="0.01" id="bAmt" required placeholder="Actual Amount" class="px-3 py-2 border rounded" />
+        <select id="bCur" class="px-3 py-2 border rounded"><option value="SGD">SGD</option><option value="USD">USD</option></select>
+        <input type="text" id="bQ" value="2026-Q4" class="px-3 py-2 border rounded" />
+      </div>
+      <input type="text" id="bDesc" required placeholder="Description" class="w-full px-3 py-2 border rounded" />
+      <button type="submit" class="px-4 py-2 bg-emerald-700 text-white rounded-md text-xs font-medium">+ Add Benefit</button>
+    </form>
+  </div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Costs</div>
+    <table class="w-full text-sm text-left"><tbody id="costsTable" class="divide-y divide-slate-100"></tbody></table>
+  </div>
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Benefits</div>
+    <table class="w-full text-sm text-left"><tbody id="benefitsTable" class="divide-y divide-slate-100"></tbody></table>
+  </div>
+</div>
+
+<script>
+  async function loadRoi() {
+    const [aRes, rRes] = await Promise.all([fetch('/api/assets'), fetch('/api/roi')]);
+    if (aRes.ok) {
+      const { assets } = await aRes.json();
+      const opts = (assets || []).map(a => `<option value="${a.id}">${a.assetCode} - ${a.name}</option>`).join('');
+      document.getElementById('cAsset').innerHTML = opts;
+      document.getElementById('bAsset').innerHTML = opts;
+    }
+    if (rRes.ok) {
+      const data = await rRes.json();
+      const s = data.summary;
+      document.getElementById('roiKpis').innerHTML = `
+        <div class="bg-white p-4 rounded-lg border border-slate-200"><div class="text-xs text-slate-500">Total Cost</div><div class="text-xl font-bold">${s.currency} ${s.totalCost.toLocaleString()}</div></div>
+        <div class="bg-white p-4 rounded-lg border border-slate-200"><div class="text-xs text-slate-500">Measured Benefit</div><div class="text-xl font-bold text-emerald-700">${s.currency} ${s.measuredBenefit.toLocaleString()}</div></div>
+        <div class="bg-white p-4 rounded-lg border border-slate-200"><div class="text-xs text-slate-500">Headline ROI</div><div class="text-xl font-bold text-sky-700">${s.roiPercent}%</div></div>
+        <div class="bg-white p-4 rounded-lg border border-slate-200"><div class="text-xs text-slate-500">Risk-Adjusted ROI</div><div class="text-xl font-bold text-amber-700">${s.riskAdjustedRoiPercent}%</div></div>
+      `;
+      document.getElementById('costsTable').innerHTML = (data.costs || []).map(c => `<tr><td class="px-4 py-2.5 text-xs font-mono">${c.quarter}</td><td class="px-4 py-2.5">${c.description}</td><td class="px-4 py-2.5 font-medium">${c.currency} ${c.amount}</td></tr>`).join('') || '<tr><td class="px-4 py-4 text-slate-400 text-center">No cost items.</td></tr>';
+      document.getElementById('benefitsTable').innerHTML = (data.benefits || []).map(b => `<tr><td class="px-4 py-2.5 text-xs font-mono">${b.quarter}</td><td class="px-4 py-2.5">${b.description} <span class="text-xs text-slate-400">(${b.confidence})</span></td><td class="px-4 py-2.5 font-medium text-emerald-700">${b.currency} ${b.actualAmount || b.plannedAmount}</td></tr>`).join('') || '<tr><td class="px-4 py-4 text-slate-400 text-center">No benefit items.</td></tr>';
+    }
+  }
+
+  document.getElementById('costForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const res = await fetch('/api/roi', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        itemType: 'COST',
+        assetId: document.getElementById('cAsset').value,
+        category: document.getElementById('cCat').value,
+        amount: Number(document.getElementById('cAmt').value),
+        currency: document.getElementById('cCur').value,
+        quarter: document.getElementById('cQ').value,
+        description: document.getElementById('cDesc').value,
+      }),
+    });
+    if (res.ok) { e.target.reset(); loadRoi(); }
+  });
+
+  document.getElementById('benefitForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const amt = Number(document.getElementById('bAmt').value);
+    const res = await fetch('/api/roi', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        itemType: 'BENEFIT',
+        assetId: document.getElementById('bAsset').value,
+        category: 'COST_AVOIDED',
+        confidence: document.getElementById('bConf').value,
+        plannedAmount: amt,
+        actualAmount: amt,
+        currency: document.getElementById('bCur').value,
+        quarter: document.getElementById('bQ').value,
+        description: document.getElementById('bDesc').value,
+      }),
+    });
+    if (res.ok) { e.target.reset(); loadRoi(); }
+  });
+
+  loadRoi();
+</script>
+{% endblock %}

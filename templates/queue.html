@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Stage-Gate Queue | Aegis{% endblock %}
+{% block page_title %}Stage-Gate Review Queue{% endblock %}
+{% block content %}
+<div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm mb-6">
+  <h2 class="font-semibold text-slate-800 mb-3">Request Stage-Gate Promotion</h2>
+  <form id="gateForm" class="grid grid-cols-1 md:grid-cols-4 gap-3 text-sm">
+    <select id="gAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+    <select id="gStage" class="px-3 py-2 border border-slate-300 rounded-md">
+      <option value="PILOT">PILOT</option>
+      <option value="PRODUCTION">PRODUCTION</option>
+      <option value="RETIRED">RETIRED</option>
+    </select>
+    <select id="gAut" class="px-3 py-2 border border-slate-300 rounded-md">
+      <option value="HUMAN_IN_THE_LOOP">HUMAN_IN_THE_LOOP</option>
+      <option value="HUMAN_ON_THE_LOOP">HUMAN_ON_THE_LOOP</option>
+      <option value="AUTONOMOUS">AUTONOMOUS</option>
+    </select>
+    <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium">Submit Gate Request</button>
+  </form>
+</div>
+
+<div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+  <table class="w-full text-sm text-left">
+    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-2.5">Asset</th>
+        <th class="px-4 py-2.5">Target Stage</th>
+        <th class="px-4 py-2.5">Target Autonomy</th>
+        <th class="px-4 py-2.5">Readiness</th>
+        <th class="px-4 py-2.5">Status</th>
+        <th class="px-4 py-2.5">Actions</th>
+      </tr>
+    </thead>
+    <tbody id="gatesTable" class="divide-y divide-slate-100"></tbody>
+  </table>
+</div>
+
+<script>
+  async function loadGates() {
+    const [aRes, gRes] = await Promise.all([fetch('/api/assets'), fetch('/api/gates')]);
+    if (aRes.ok) {
+      const { assets } = await aRes.json();
+      document.getElementById('gAsset').innerHTML = (assets || []).map(a => `<option value="${a.id}">${a.assetCode} - ${a.name}</option>`).join('');
+    }
+    if (gRes.ok) {
+      const { requests } = await gRes.json();
+      document.getElementById('gatesTable').innerHTML = (requests || []).map(r => `
+        <tr>
+          <td class="px-4 py-3 font-medium">${r.asset?.assetCode || ''}</td>
+          <td class="px-4 py-3 text-xs">${r.targetLifecycleStage}</td>
+          <td class="px-4 py-3 text-xs">${r.targetAutonomyLevel}</td>
+          <td class="px-4 py-3 text-xs"><span class="px-2 py-0.5 rounded ${r.readinessPassed ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${r.readinessPassed ? 'PASSED' : 'GAPS'}</span></td>
+          <td class="px-4 py-3 text-xs font-semibold">${r.status}</td>
+          <td class="px-4 py-3 space-x-2 text-xs">
+            ${r.status === 'PENDING' ? `<button onclick="reviewGate('${r.id}', 'APPROVED')" class="text-emerald-700 hover:underline">Approve</button><button onclick="reviewGate('${r.id}', 'REJECTED')" class="text-red-600 hover:underline">Reject</button>` : 'Reviewed'}
+          </td>
+        </tr>
+      `).join('') || '<tr><td colspan="6" class="px-4 py-6 text-slate-400 text-center">No stage-gate requests yet.</td></tr>';
+    }
+  }
+
+  document.getElementById('gateForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    await fetch('/api/gates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        assetId: document.getElementById('gAsset').value,
+        targetLifecycleStage: document.getElementById('gStage').value,
+        targetAutonomyLevel: document.getElementById('gAut').value,
+      }),
+    });
+    loadGates();
+  });
+
+  async function reviewGate(id, status) {
+    await fetch('/api/gates', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, status }),
+    });
+    loadGates();
+  }
+  loadGates();
+</script>
+{% endblock %}

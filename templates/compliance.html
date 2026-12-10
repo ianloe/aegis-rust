@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Compliance Crosswalk | Aegis{% endblock %}
+{% block page_title %}Regulatory Crosswalks (IMDA, ISO 42001, NIST, EU AI Act){% endblock %}
+{% block content %}
+<div class="bg-white rounded-lg border border-slate-200 shadow-sm mb-6 overflow-x-auto">
+  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Supported Regulatory Frameworks</div>
+  <div id="fwCards" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 p-5"></div>
+</div>
+
+<div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Framework Requirements</div>
+  <table class="w-full text-sm text-left">
+    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-2.5">Code</th>
+        <th class="px-4 py-2.5">Requirement</th>
+        <th class="px-4 py-2.5">Description</th>
+      </tr>
+    </thead>
+    <tbody id="reqTable" class="divide-y divide-slate-100"></tbody>
+  </table>
+</div>
+
+<script>
+  async function loadCompliance() {
+    const res = await fetch('/api/compliance');
+    if (!res.ok) return;
+    const data = await res.json();
+    document.getElementById('fwCards').innerHTML = (data.frameworks || []).map(f => `
+      <div class="p-4 border border-slate-200 rounded-md">
+        <div class="font-mono text-xs text-sky-700 font-semibold">${f.code} (${f.version})</div>
+        <div class="font-semibold text-slate-800 mt-1">${f.name}</div>
+        <p class="text-xs text-slate-500 mt-1">${f.description}</p>
+      </div>
+    `).join('');
+
+    document.getElementById('reqTable').innerHTML = (data.requirements || []).map(r => `
+      <tr>
+        <td class="px-4 py-3 font-mono text-xs">${r.code}</td>
+        <td class="px-4 py-3 font-medium">${r.title}</td>
+        <td class="px-4 py-3 text-xs text-slate-600">${r.description}</td>
+      </tr>
+    `).join('');
+  }
+  loadCompliance();
+</script>
+{% endblock %}

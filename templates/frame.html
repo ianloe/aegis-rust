@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block title %}FRAME &amp; Authority | Aegis{% endblock %}
+{% block page_title %}FRAME Maturity &amp; Authority Matrix{% endblock %}
+{% block content %}
+<div id="frameToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+  <!-- New Authority Rule -->
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">Add Authority Decision-Right Rule</h2>
+    <form id="authRuleForm" class="space-y-3 text-sm">
+      <div class="grid grid-cols-2 gap-3">
+        <select id="arAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+        <select id="arType" class="px-3 py-2 border border-slate-300 rounded-md">
+          <option value="AUTONOMOUS">AUTONOMOUS</option>
+          <option value="HUMAN_CONFIRMED">HUMAN_CONFIRMED</option>
+          <option value="OUT_OF_SCOPE">OUT_OF_SCOPE</option>
+        </select>
+      </div>
+      <input type="text" id="arScope" required placeholder="Decision Scope Description" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="text" id="arCond" placeholder="Conditions / Thresholds (optional)" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">+ Add Authority Rule</button>
+    </form>
+  </div>
+
+  <!-- Run Quick FRAME Assessment -->
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">Record FRAME Assessment (0 - 4)</h2>
+    <form id="frameAssessForm" class="space-y-3 text-sm">
+      <div class="grid grid-cols-2 gap-3">
+        <select id="faAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+        <input type="number" id="faDefaultScore" min="0" max="4" step="1" value="3" class="px-3 py-2 border border-slate-300 rounded-md" placeholder="Baseline Score (0-4)" />
+      </div>
+      <input type="text" id="faNotes" placeholder="Assessment notes / evidence summary" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      <button type="submit" class="px-4 py-2 bg-emerald-700 text-white rounded-md text-xs font-medium hover:bg-emerald-800">Submit FRAME Assessment</button>
+    </form>
+  </div>
+</div>
+
+<!-- Assessments Table -->
+<div class="bg-white rounded-lg border border-slate-200 shadow-sm mb-6 overflow-x-auto">
+  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">FRAME Maturity Assessments</div>
+  <table class="w-full text-sm text-left">
+    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-2.5">Asset</th>
+        <th class="px-4 py-2.5">Overall Score</th>
+        <th class="px-4 py-2.5">Status</th>
+        <th class="px-4 py-2.5">Notes</th>
+      </tr>
+    </thead>
+    <tbody id="frameTable" class="divide-y divide-slate-100"></tbody>
+  </table>
+</div>
+
+<!-- Authority Matrix Table -->
+<div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Authority Matrix Rules</div>
+  <table class="w-full text-sm text-left">
+    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-2.5">Asset</th>
+        <th class="px-4 py-2.5">Ver</th>
+        <th class="px-4 py-2.5">Decision Type</th>
+        <th class="px-4 py-2.5">Scope</th>
+        <th class="px-4 py-2.5">Conditions</th>
+      </tr>
+    </thead>
+    <tbody id="authTable" class="divide-y divide-slate-100"></tbody>
+  </table>
+</div>
+
+<script>
+  let criteriaCache = [];
+  function fToast(msg, ok = true) {
+    const el = document.getElementById('frameToast');
+    el.textContent = msg;
+    el.className = ok ? 'mb-4 px-4 py-2.5 rounded-md text-sm font-medium bg-emerald-50 border border-emerald-200 text-emerald-800' : 'mb-4 px-4 py-2.5 rounded-md text-sm font-medium bg-red-50 border border-red-200 text-red-800';
+  }
+
+  async function loadFrame() {
+    const [aRes, fRes, arRes] = await Promise.all([
+      fetch('/api/assets'),
+      fetch('/api/frame/assessments'),
+      fetch('/api/frame/authority'),
+    ]);
+
+    if (aRes.ok) {
+      const { assets } = await aRes.json();
+      const opts = (assets || []).map(a => `<option value="${a.id}">${a.assetCode} - ${a.name}</option>`).join('');
+      document.getElementById('arAsset').innerHTML = opts;
+      document.getElementById('faAsset').innerHTML = opts;
+    }
+
+    if (fRes.ok) {
+      const data = await fRes.json();
+      criteriaCache = data.criteria || [];
+      document.getElementById('frameTable').innerHTML = (data.assessments || []).map(a => `
+        <tr>
+          <td class="px-4 py-3 font-medium">${a.asset?.assetCode || ''} - ${a.asset?.name || ''}</td>
+          <td class="px-4 py-3 font-bold text-sky-700">${Number(a.overallScore).toFixed(2)} / 4.00</td>
+          <td class="px-4 py-3 text-xs">${a.status}</td>
+          <td class="px-4 py-3 text-xs text-slate-600">${a.notes || '-'}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="4" class="px-4 py-4 text-slate-400 text-center">No FRAME assessments recorded yet.</td></tr>';
+    }
+
+    if (arRes.ok) {
+      const { rules } = await arRes.json();
+      document.getElementById('authTable').innerHTML = (rules || []).map(r => `
+        <tr>
+          <td class="px-4 py-3 font-medium">${r.asset?.assetCode || ''}</td>
+          <td class="px-4 py-3 text-xs">v${r.version}</td>
+          <td class="px-4 py-3"><span class="px-2 py-0.5 text-xs rounded bg-slate-100 font-mono">${r.decisionType}</span></td>
+          <td class="px-4 py-3 text-xs">${r.scopeDescription}</td>
+          <td class="px-4 py-3 text-xs text-slate-500">${r.conditions || '-'}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="5" class="px-4 py-4 text-slate-400 text-center">No authority rules defined yet.</td></tr>';
+    }
+  }
+
+  document.getElementById('authRuleForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const res = await fetch('/api/frame/authority', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        assetId: document.getElementById('arAsset').value,
+        decisionType: document.getElementById('arType').value,
+        scopeDescription: document.getElementById('arScope').value,
+        conditions: document.getElementById('arCond').value || null,
+      }),
+    });
+    if (res.ok) { fToast('Authority rule added.'); e.target.reset(); loadFrame(); }
+    else fToast('Failed to add authority rule.', false);
+  });
+
+  document.getElementById('frameAssessForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const scoreVal = Number(document.getElementById('faDefaultScore').value || 3);
+    const scores = criteriaCache.map(c => ({
+      criterionId: c.id,
+      score: scoreVal,
+      rationale: 'Evaluated via FRAME UI',
+      metricClassification: c.dimension === 'METRICS' ? 'BOTH' : 'NONE',
+    }));
+    const res = await fetch('/api/frame/assessments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        assetId: document.getElementById('faAsset').value,
+        notes: document.getElementById('faNotes').value || null,
+        scores,
+      }),
+    });
+    if (res.ok) { fToast('FRAME assessment recorded.'); e.target.reset(); loadFrame(); }
+    else fToast('Failed to record FRAME assessment.', false);
+  });
+
+  loadFrame();
+</script>
+{% endblock %}
