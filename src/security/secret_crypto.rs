@@ -33,10 +33,6 @@ fn decryption_keys(cfg: &AppConfig) -> Vec<[u8; 32]> {
             keys.push(derive_legacy_key(prev));
         }
     }
-    if cfg.session_secret != cfg.encryption_key {
-        keys.push(derive_v1_key(&cfg.session_secret));
-        keys.push(derive_legacy_key(&cfg.session_secret));
-    }
     keys
 }
 
@@ -119,4 +115,89 @@ pub fn decrypt_secret(cfg: &AppConfig, stored: Option<&str>) -> String {
     }
 
     String::new()
+}
+
+/// Re-encrypts all stored secrets (TOTP secrets, alert webhooks, and AI provider API keys)
+/// using the active `ENCRYPTION_KEY`, including legacy plaintext values.
+pub async fn reencrypt_all_secrets(pool: &sqlx::PgPool, cfg: &AppConfig) -> anyhow::Result<usize> {
+    let mut updated = 0usize;
+
+    let users: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        r#"SELECT id, "mfaSecret", "mfaPendingSecret" FROM "User" WHERE "mfaSecret" IS NOT NULL OR "mfaPendingSecret" IS NOT NULL"#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    for (uid, mfa_sec, mfa_pend) in users {
+        if let Some(ref s) = mfa_sec {
+            let pt = decrypt_secret(cfg, Some(s));
+            if !pt.is_empty() {
+                let re_enc = encrypt_secret(cfg, &pt);
+                sqlx::query(r#"UPDATE "User" SET "mfaSecret" = $1 WHERE id = $2"#)
+                    .bind(&re_enc)
+                    .bind(&uid)
+                    .execute(pool)
+                    .await?;
+                updated += 1;
+            }
+        }
+        if let Some(ref s) = mfa_pend {
+            let pt = decrypt_secret(cfg, Some(s));
+            if !pt.is_empty() {
+                let re_enc = encrypt_secret(cfg, &pt);
+                sqlx::query(r#"UPDATE "User" SET "mfaPendingSecret" = $1 WHERE id = $2"#)
+                    .bind(&re_enc)
+                    .bind(&uid)
+                    .execute(pool)
+                    .await?;
+                updated += 1;
+            }
+        }
+    }
+
+    let rules: Vec<(String, Option<String>)> = sqlx::query_as(
+        r#"SELECT id, "webhookUrl" FROM "AlertRule" WHERE "webhookUrl" IS NOT NULL AND "webhookUrl" <> ''"#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    for (rid, wh) in rules {
+        if let Some(ref s) = wh {
+            let pt = decrypt_secret(cfg, Some(s));
+            if !pt.is_empty() {
+                let re_enc = encrypt_secret(cfg, &pt);
+                sqlx::query(r#"UPDATE "AlertRule" SET "webhookUrl" = $1 WHERE id = $2"#)
+                    .bind(&re_enc)
+                    .bind(&rid)
+                    .execute(pool)
+                    .await?;
+                updated += 1;
+            }
+        }
+    }
+
+    let ai_row: Option<(String, serde_json::Value)> = sqlx::query_as(
+        r#"SELECT id, "valueJson" FROM "GovernanceConfig" WHERE key = 'AI_INSIGHTS_PROVIDER'"#,
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    if let Some((gid, mut val)) = ai_row {
+        if let Some(raw_key) = val.get("apiKey").and_then(|v| v.as_str()).map(ToString::to_string) {
+            if !raw_key.trim().is_empty() {
+                let pt = decrypt_secret(cfg, Some(&raw_key));
+                if !pt.is_empty() {
+                    val["apiKey"] = serde_json::Value::String(encrypt_secret(cfg, &pt));
+                    sqlx::query(r#"UPDATE "GovernanceConfig" SET "valueJson" = $1 WHERE id = $2"#)
+                        .bind(&val)
+                        .bind(&gid)
+                        .execute(pool)
+                        .await?;
+                    updated += 1;
+                }
+            }
+        }
+    }
+
+    Ok(updated)
 }

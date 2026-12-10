@@ -1,3 +1,4 @@
+use rand::RngCore;
 use std::env;
 
 #[derive(Clone, Debug)]
@@ -25,48 +26,62 @@ pub struct AppConfig {
     pub sso_client_secret: Option<String>,
 }
 
+fn generate_random_hex_secret() -> String {
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+fn is_valid_secret(s: &str) -> bool {
+    s.len() >= 32 && !s.contains("CHANGE_ME")
+}
+
 impl AppConfig {
     pub fn from_env() -> anyhow::Result<Self> {
-        let is_production = env::var("RUST_ENV")
-            .or_else(|_| env::var("NODE_ENV"))
-            .map(|v| v == "production")
+        let dev_mode = env::var("AEGIS_DEV_MODE")
+            .map(|v| v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
+        let is_production = !dev_mode;
 
-        let database_url = env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://aegisx:aegisx@localhost:5432/aegisx_governance".to_string()
-        });
+        let database_url = env::var("DATABASE_URL")
+            .unwrap_or_else(|_| "postgresql://aegisx:aegisx@localhost:5432/aegisx_governance".to_string());
 
         let bind_addr = env::var("BIND_ADDR").unwrap_or_else(|_| {
             let port = env::var("PORT").unwrap_or_else(|_| "3000".to_string());
-            format!("0.0.0.0:{port}")
+            format!("127.0.0.1:{port}")
         });
 
-        let session_secret = env::var("SESSION_SECRET").unwrap_or_default();
-        let resolved_session_secret =
-            if session_secret.len() >= 32 && !session_secret.contains("CHANGE_ME") {
-                session_secret
-            } else if is_production {
-                anyhow::bail!(
-                    "SESSION_SECRET must be configured with at least 32 characters in production."
-                );
-            } else {
-                "dev-only-insecure-session-secret-do-not-use-in-prod".to_string()
-            };
-
-        let enc_key_raw = env::var("ENCRYPTION_KEY")
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        let resolved_enc_key = if !enc_key_raw.is_empty() {
-            if is_production && (enc_key_raw.len() < 32 || enc_key_raw.contains("CHANGE_ME")) {
-                anyhow::bail!(
-                    "ENCRYPTION_KEY must be at least 32 characters and not a placeholder in production."
-                );
-            }
-            enc_key_raw
+        let session_secret_raw = env::var("SESSION_SECRET").unwrap_or_default().trim().to_string();
+        let resolved_session_secret = if is_valid_secret(&session_secret_raw) {
+            session_secret_raw
+        } else if is_production {
+            anyhow::bail!(
+                "SESSION_SECRET must be configured with at least 32 characters and must not contain CHANGE_ME outside AEGIS_DEV_MODE=true."
+            );
         } else {
-            resolved_session_secret.clone()
+            tracing::warn!(
+                "AEGIS_DEV_MODE=true: generating ephemeral per-process SESSION_SECRET. Do not use in production."
+            );
+            generate_random_hex_secret()
         };
+
+        let enc_key_raw = env::var("ENCRYPTION_KEY").unwrap_or_default().trim().to_string();
+        let resolved_enc_key = if is_valid_secret(&enc_key_raw) {
+            enc_key_raw
+        } else if is_production {
+            anyhow::bail!(
+                "ENCRYPTION_KEY must be configured with at least 32 characters and must not contain CHANGE_ME outside AEGIS_DEV_MODE=true."
+            );
+        } else {
+            tracing::warn!(
+                "AEGIS_DEV_MODE=true: generating ephemeral per-process ENCRYPTION_KEY. Do not use in production."
+            );
+            generate_random_hex_secret()
+        };
+
+        if resolved_session_secret == resolved_enc_key {
+            anyhow::bail!("SESSION_SECRET and ENCRYPTION_KEY must be distinct values.");
+        }
 
         let encryption_key_previous = env::var("ENCRYPTION_KEY_PREVIOUS")
             .unwrap_or_default()
@@ -87,9 +102,7 @@ impl AppConfig {
             app_origin: env::var("APP_ORIGIN")
                 .unwrap_or_else(|_| "http://localhost:3000".to_string()),
             webauthn_rp_id: env::var("WEBAUTHN_RP_ID").unwrap_or_else(|_| "localhost".to_string()),
-            trust_proxy: env::var("TRUST_PROXY")
-                .map(|v| v == "true")
-                .unwrap_or(false),
+            trust_proxy: env::var("TRUST_PROXY").map(|v| v == "true").unwrap_or(false),
             allow_insecure_http: env::var("ALLOW_INSECURE_HTTP")
                 .map(|v| v == "true")
                 .unwrap_or(false),
@@ -106,9 +119,7 @@ impl AppConfig {
                 .filter(|s| !s.is_empty()),
             upload_dir: env::var("UPLOAD_DIR").unwrap_or_else(|_| "./uploads".to_string()),
             is_production,
-            sso_enabled: env::var("SSO_ENABLED")
-                .map(|v| v == "true")
-                .unwrap_or(false),
+            sso_enabled: env::var("SSO_ENABLED").map(|v| v == "true").unwrap_or(false),
             sso_provider_name: env::var("SSO_PROVIDER_NAME")
                 .unwrap_or_else(|_| "Enterprise SSO (OIDC)".to_string()),
             sso_issuer_url: env::var("SSO_ISSUER_URL")

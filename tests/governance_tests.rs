@@ -296,6 +296,9 @@ fn test_crypto_auth_csv_and_pdf() {
     assert!(verify_password("SuperSecret123!", &pw_hash));
     assert!(!verify_password("WrongPassword", &pw_hash));
 
+    unsafe {
+        std::env::set_var("AEGIS_DEV_MODE", "true");
+    }
     let cfg = AppConfig::from_env().unwrap();
     let enc = encrypt_secret(&cfg, "sk-test-123456");
     assert!(enc.starts_with("enc:v1:"));

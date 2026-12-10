@@ -20,6 +20,18 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = AppConfig::from_env()?;
+    let args: Vec<String> = std::env::args().collect();
+
+    if args.get(1).map(String::as_str) == Some("reencrypt-secrets") {
+        let pool = PgPoolOptions::new()
+            .max_connections(5)
+            .connect(&config.database_url)
+            .await?;
+        let count = aegis_rust::security::secret_crypto::reencrypt_all_secrets(&pool, &config).await?;
+        tracing::info!(reencrypted = count, "Completed secret re-encryption");
+        return Ok(());
+    }
+
     tracing::info!(bind_addr = %config.bind_addr, "Starting Aegis AI Governance Platform (Rust)");
 
     let pool = PgPoolOptions::new()
