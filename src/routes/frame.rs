@@ -130,6 +130,38 @@ pub async fn list_frame_assessments(
         })
         .collect();
 
+    let assessment_ids: Vec<String> = assessments.iter().map(|a| a.0.clone()).collect();
+    let score_rows: Vec<(String, String, i32, String, String, String, String, String)> =
+        if assessment_ids.is_empty() {
+            Vec::new()
+        } else {
+            sqlx::query_as(
+                r#"
+                SELECT s."assessmentId", s."criterionId", s.score, s.rationale,
+                       s."metricClassification"::text, c.dimension::text, c.code, c.title
+                FROM "FrameAssessmentScore" s
+                JOIN "FrameCriterion" c ON c.id = s."criterionId"
+                WHERE s."assessmentId" = ANY($1)
+                ORDER BY c."sortOrder" ASC
+                "#,
+            )
+            .bind(&assessment_ids)
+            .fetch_all(&state.pool)
+            .await?
+        };
+
+    let mut scores_by_assessment: std::collections::HashMap<String, Vec<serde_json::Value>> =
+        std::collections::HashMap::new();
+    for (aid, cid, score, rationale, metric_cls, dim, code, title) in score_rows {
+        scores_by_assessment.entry(aid).or_default().push(json!({
+            "criterionId": cid,
+            "score": score,
+            "rationale": rationale,
+            "metricClassification": metric_cls,
+            "criterion": { "dimension": dim, "code": code, "title": title },
+        }));
+    }
+
     let assessments_json: Vec<_> = assessments
         .into_iter()
         .map(
@@ -144,6 +176,7 @@ pub async fn list_frame_assessments(
                 asset_code,
                 asset_name,
             )| {
+                let sc = scores_by_assessment.remove(&id).unwrap_or_default();
                 json!({
                     "id": id,
                     "assetId": asset_id,
@@ -153,6 +186,7 @@ pub async fn list_frame_assessments(
                     "overallScore": overall_score,
                     "notes": notes,
                     "asset": { "assetCode": asset_code, "name": asset_name },
+                    "scores": sc,
                 })
             },
         )
