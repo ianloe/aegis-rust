@@ -5,7 +5,10 @@ use std::time::Duration;
 
 use crate::{
     config::AppConfig,
-    security::{secret_crypto::decrypt_secret, url_guard::validate_safe_outbound_url},
+    security::{
+        secret_crypto::decrypt_secret,
+        url_guard::{build_pinned_http_client, validate_safe_outbound_url},
+    },
 };
 
 pub const AI_PROVIDER_CONFIG_KEY: &str = "AI_INSIGHTS_PROVIDER";
@@ -171,11 +174,20 @@ pub async fn generate_ai_completion(
         cfg.model.trim().to_string()
     };
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(25))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = if cfg.provider == AiProviderType::CustomOpenai {
+        if cfg.base_url.trim().is_empty() {
+            return Err("Base URL is required for Custom OpenAI-Compatible providers.".to_string());
+        }
+        let (parsed_url, vetted_addrs) =
+            validate_safe_outbound_url(&cfg.base_url, app_cfg.allow_private_outbound).await?;
+        build_pinned_http_client(Duration::from_secs(25), &parsed_url, &vetted_addrs)?
+    } else {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(25))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| e.to_string())?
+    };
 
     match cfg.provider {
         AiProviderType::Gemini => {
@@ -198,13 +210,8 @@ pub async fn generate_ai_completion(
             let status = res.status();
             let body: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
             if !status.is_success() {
-                let err_msg = body
-                    .get("error")
-                    .and_then(|e| e.get("message"))
-                    .and_then(|m| m.as_str())
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| format!("Gemini API returned HTTP {status}"));
-                return Err(err_msg);
+                tracing::warn!(provider = ?cfg.provider, %status, body = %body, "AI provider returned error");
+                return Err(format!("AI provider request failed (HTTP {status})."));
             }
             let text = body
                 .get("candidates")
@@ -244,13 +251,8 @@ pub async fn generate_ai_completion(
             let status = res.status();
             let body: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
             if !status.is_success() {
-                let err_msg = body
-                    .get("error")
-                    .and_then(|e| e.get("message"))
-                    .and_then(|m| m.as_str())
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| format!("Anthropic API returned HTTP {status}"));
-                return Err(err_msg);
+                tracing::warn!(provider = ?cfg.provider, %status, body = %body, "AI provider returned error");
+                return Err(format!("AI provider request failed (HTTP {status})."));
             }
             let text = body
                 .get("content")
@@ -269,14 +271,6 @@ pub async fn generate_ai_completion(
             Ok((text.trim().to_string(), cfg.provider, model))
         }
         _ => {
-            if cfg.provider == AiProviderType::CustomOpenai {
-                if cfg.base_url.trim().is_empty() {
-                    return Err(
-                        "Base URL is required for Custom OpenAI-Compatible providers.".to_string(),
-                    );
-                }
-                validate_safe_outbound_url(&cfg.base_url, true).await?;
-            }
             let url = build_chat_completions_url(cfg.provider, &cfg.base_url);
             let mut req = client.post(&url).json(&json!({
                 "model": model,
@@ -298,13 +292,8 @@ pub async fn generate_ai_completion(
             let status = res.status();
             let body: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
             if !status.is_success() {
-                let err_msg = body
-                    .get("error")
-                    .and_then(|e| e.get("message"))
-                    .and_then(|m| m.as_str())
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| format!("{:?} API returned HTTP {status}", cfg.provider));
-                return Err(err_msg);
+                tracing::warn!(provider = ?cfg.provider, %status, body = %body, "AI provider returned error");
+                return Err(format!("AI provider request failed (HTTP {status})."));
             }
             let text = body
                 .get("choices")

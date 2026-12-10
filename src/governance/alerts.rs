@@ -6,7 +6,10 @@ use std::time::Duration;
 use crate::{
     config::AppConfig,
     models::AlertChannel,
-    security::{secret_crypto::decrypt_secret, url_guard::validate_safe_outbound_url},
+    security::{
+        secret_crypto::decrypt_secret,
+        url_guard::{build_pinned_http_client, validate_safe_outbound_url},
+    },
 };
 
 #[derive(Debug, Clone)]
@@ -53,35 +56,33 @@ pub async fn dispatch_alert(
     let mut delivered = true;
 
     if channel == AlertChannel::Webhook && !decrypted_webhook.is_empty() {
-        if validate_safe_outbound_url(&decrypted_webhook, cfg.allow_local_webhooks)
-            .await
-            .is_err()
-        {
-            delivered = false;
-        } else {
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(8))
-                .redirect(reqwest::redirect::Policy::none())
-                .build();
-            delivered = match client {
-                Ok(c) => c
-                    .post(&decrypted_webhook)
-                    .json(&json!({
-                        "text": format!("[Aegis {}] {}: {}", input.severity, input.title, input.message),
-                        "title": input.title,
-                        "message": input.message,
-                        "severity": input.severity,
-                        "eventType": input.event_type,
-                        "entityType": input.entity_type,
-                        "entityId": input.entity_id,
-                        "timestamp": Utc::now().to_rfc3339(),
-                    }))
-                    .send()
-                    .await
-                    .map(|r| r.status().is_success())
-                    .unwrap_or(false),
-                Err(_) => false,
-            };
+        match validate_safe_outbound_url(&decrypted_webhook, cfg.allow_private_outbound).await {
+            Err(_) => {
+                delivered = false;
+            }
+            Ok((parsed_url, vetted_addrs)) => {
+                let client =
+                    build_pinned_http_client(Duration::from_secs(8), &parsed_url, &vetted_addrs);
+                delivered = match client {
+                    Ok(c) => c
+                        .post(parsed_url)
+                        .json(&json!({
+                            "text": format!("[Aegis {}] {}: {}", input.severity, input.title, input.message),
+                            "title": input.title,
+                            "message": input.message,
+                            "severity": input.severity,
+                            "eventType": input.event_type,
+                            "entityType": input.entity_type,
+                            "entityId": input.entity_id,
+                            "timestamp": Utc::now().to_rfc3339(),
+                        }))
+                        .send()
+                        .await
+                        .map(|r| r.status().is_success())
+                        .unwrap_or(false),
+                    Err(_) => false,
+                };
+            }
         }
     } else if channel == AlertChannel::Telegram
         && !decrypted_webhook.is_empty()

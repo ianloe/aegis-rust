@@ -1,16 +1,22 @@
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::time::Duration;
 use tokio::net::lookup_host;
 use url::Url;
 
 fn is_private_or_reserved_ipv4(ip: Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
+    let [a, b, c, ..] = ip.octets();
     a == 0
         || a == 10
         || (a == 100 && (64..=127).contains(&b))
         || a == 127
         || (a == 169 && b == 254)
         || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 192 && b == 0 && c == 2)
         || (a == 192 && b == 168)
+        || (a == 198 && (18..=19).contains(&b))
+        || (a == 198 && b == 51 && c == 100)
+        || (a == 203 && b == 0 && c == 113)
         || a >= 224
 }
 
@@ -39,7 +45,26 @@ fn is_private_or_reserved_ip(ip: IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_private_or_reserved_ipv4(v4);
             }
-            let seg0 = v6.segments()[0];
+            let segs = v6.segments();
+            // ::/96 IPv4-compatible IPv6 addresses
+            if segs[0..6] == [0, 0, 0, 0, 0, 0] {
+                let embedded = Ipv4Addr::from(((segs[6] as u32) << 16) | (segs[7] as u32));
+                if is_private_or_reserved_ipv4(embedded) {
+                    return true;
+                }
+            }
+            // 64:ff9b::/96 NAT64
+            if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6] == [0, 0, 0, 0] {
+                return true;
+            }
+            // 2002::/16 6to4
+            if segs[0] == 0x2002 {
+                let embedded = Ipv4Addr::from(((segs[1] as u32) << 16) | (segs[2] as u32));
+                if is_private_or_reserved_ipv4(embedded) {
+                    return true;
+                }
+            }
+            let seg0 = segs[0];
             // fe80::/10 link-local, fc00::/7 unique local, ff00::/8 multicast
             (seg0 & 0xffc0) == 0xfe80 || (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xff00) == 0xff00
         }
@@ -88,31 +113,58 @@ pub fn validate_safe_http_url(raw_url: &str, allow_private_network: bool) -> Res
 pub async fn validate_safe_outbound_url(
     raw_url: &str,
     allow_private_network: bool,
-) -> Result<Url, String> {
+) -> Result<(Url, Vec<SocketAddr>), String> {
     let parsed = validate_safe_http_url(raw_url, allow_private_network)?;
     let host = parsed
         .host_str()
         .unwrap_or_default()
         .trim_start_matches('[')
         .trim_end_matches(']');
-    if host.parse::<IpAddr>().is_ok() {
-        return Ok(parsed);
+    let port = parsed.port_or_known_default().unwrap_or(443);
+
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok((parsed, vec![SocketAddr::new(ip, port)]));
     }
 
-    let port = parsed.port_or_known_default().unwrap_or(443);
-    if let Ok(addrs) = lookup_host((host, port)).await {
-        for addr in addrs {
-            let ip = addr.ip();
-            if is_cloud_metadata_ip(ip) {
-                return Err("Cloud metadata addresses are blocked.".to_string());
-            }
-            if !allow_private_network && is_private_or_reserved_ip(ip) {
-                return Err("Private or loopback network URLs are blocked.".to_string());
-            }
+    let addrs: Vec<SocketAddr> = lookup_host((host, port))
+        .await
+        .map_err(|_| "Unable to resolve outbound host.".to_string())?
+        .collect();
+
+    if addrs.is_empty() {
+        return Err("Unable to resolve outbound host.".to_string());
+    }
+
+    for addr in &addrs {
+        let ip = addr.ip();
+        if is_cloud_metadata_ip(ip) {
+            return Err("Cloud metadata addresses are blocked.".to_string());
+        }
+        if !allow_private_network && is_private_or_reserved_ip(ip) {
+            return Err("Private or loopback network URLs are blocked.".to_string());
         }
     }
 
-    Ok(parsed)
+    Ok((parsed, addrs))
+}
+
+pub fn build_pinned_http_client(
+    timeout: Duration,
+    parsed_url: &Url,
+    vetted_addrs: &[SocketAddr],
+) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none());
+
+    if let Some(host) = parsed_url.host_str() {
+        let bare = host.trim_start_matches('[').trim_end_matches(']');
+        if bare.parse::<IpAddr>().is_err() && !vetted_addrs.is_empty() {
+            builder = builder.resolve_to_addrs(bare, vetted_addrs);
+        }
+    }
+
+    builder.build().map_err(|e| e.to_string())
 }
 
 pub fn mask_secret_value(raw: Option<&str>) -> Option<String> {

@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::{
     ai::provider_client::{
-        AI_PROVIDER_CONFIG_KEY, AiProviderConfig, generate_ai_completion, get_stored_ai_config,
-        mask_ai_config,
+        AI_PROVIDER_CONFIG_KEY, AiProviderConfig, AiProviderType, generate_ai_completion,
+        get_stored_ai_config, mask_ai_config,
     },
     audit::{AuditInput, append_audit_in_tx, verify_audit_log_chain},
     auth::{password::hash_password, session::require_api_session},
@@ -20,7 +20,7 @@ use crate::{
     governance::alerts::run_governance_digest_alerts,
     models::{AlertChannel, RoleCode},
     rbac::Permission,
-    security::secret_crypto::encrypt_secret,
+    security::{secret_crypto::encrypt_secret, url_guard::validate_safe_outbound_url},
     state::AppState,
 };
 
@@ -731,6 +731,17 @@ pub async fn patch_ai_config(
         Some(Permission::AdminConfig),
     )
     .await?;
+
+    if body.provider == AiProviderType::CustomOpenai {
+        if body.base_url.trim().is_empty() {
+            return Err(AppError::BadRequest(
+                "Base URL is required for Custom OpenAI-Compatible providers.".to_string(),
+            ));
+        }
+        validate_safe_outbound_url(&body.base_url, state.config.allow_private_outbound)
+            .await
+            .map_err(AppError::BadRequest)?;
+    }
 
     let existing = get_stored_ai_config(&state.pool, &state.config).await;
     let key_rotated = !body.api_key.trim().is_empty();

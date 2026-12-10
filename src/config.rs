@@ -14,7 +14,7 @@ pub struct AppConfig {
     pub trust_proxy: bool,
     pub trusted_proxy_hops: usize,
     pub allow_insecure_http: bool,
-    pub allow_local_webhooks: bool,
+    pub allow_private_outbound: bool,
     pub seed_demo_data: bool,
     pub initial_admin_email: String,
     pub initial_admin_password: Option<String>,
@@ -121,7 +121,8 @@ impl AppConfig {
             allow_insecure_http: env::var("ALLOW_INSECURE_HTTP")
                 .map(|v| v == "true")
                 .unwrap_or(false),
-            allow_local_webhooks: env::var("ALLOW_LOCAL_WEBHOOKS")
+            allow_private_outbound: env::var("ALLOW_PRIVATE_OUTBOUND")
+                .or_else(|_| env::var("ALLOW_LOCAL_WEBHOOKS"))
                 .map(|v| v == "true")
                 .unwrap_or(false),
             seed_demo_data: env::var("SEED_DEMO_DATA")
