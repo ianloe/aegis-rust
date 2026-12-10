@@ -22,8 +22,8 @@ WORKDIR /app
 COPY --from=builder /app/target/release/aegis-rust /usr/local/bin/aegis-rust
 COPY migrations ./migrations
 COPY seed-data ./seed-data
-COPY static ./static
-RUN mkdir -p /app/uploads && chown -R aegis:aegis /app/uploads
+COPY --from=builder /app/static ./static
+RUN mkdir -p /app/uploads && chown -R aegis:aegis /app/uploads && chmod -R a+rX /app/migrations /app/seed-data /app/static
 USER aegis
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
