@@ -182,20 +182,22 @@ pub async fn reencrypt_all_secrets(pool: &sqlx::PgPool, cfg: &AppConfig) -> anyh
     .fetch_optional(pool)
     .await?;
 
-    if let Some((gid, mut val)) = ai_row {
-        if let Some(raw_key) = val.get("apiKey").and_then(|v| v.as_str()).map(ToString::to_string) {
-            if !raw_key.trim().is_empty() {
-                let pt = decrypt_secret(cfg, Some(&raw_key));
-                if !pt.is_empty() {
-                    val["apiKey"] = serde_json::Value::String(encrypt_secret(cfg, &pt));
-                    sqlx::query(r#"UPDATE "GovernanceConfig" SET "valueJson" = $1 WHERE id = $2"#)
-                        .bind(&val)
-                        .bind(&gid)
-                        .execute(pool)
-                        .await?;
-                    updated += 1;
-                }
-            }
+    if let Some((gid, mut val)) = ai_row
+        && let Some(raw_key) = val
+            .get("apiKey")
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string)
+        && !raw_key.trim().is_empty()
+    {
+        let pt = decrypt_secret(cfg, Some(&raw_key));
+        if !pt.is_empty() {
+            val["apiKey"] = serde_json::Value::String(encrypt_secret(cfg, &pt));
+            sqlx::query(r#"UPDATE "GovernanceConfig" SET "valueJson" = $1 WHERE id = $2"#)
+                .bind(&val)
+                .bind(&gid)
+                .execute(pool)
+                .await?;
+            updated += 1;
         }
     }
 
