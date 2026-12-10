@@ -205,7 +205,7 @@ pub async fn login(
             };
 
             let cookie = build_session_cookie(&state.config, &session_user);
-            let _ = write_audit_log(
+            write_audit_log(
                 &state.pool,
                 AuditInput {
                     actor_id: Some(id.clone()),
@@ -217,7 +217,7 @@ pub async fn login(
                     after_state: Some(json!({ "role": role })),
                 },
             )
-            .await;
+            .await?;
 
             Ok((jar.add(cookie), Json(json!({ "user": session_user }))).into_response())
         }
@@ -297,6 +297,19 @@ pub async fn login(
             )) = valid_user
             else {
                 tracing::warn!(email = %normalized_email, "Failed login attempt");
+                write_audit_log(
+                    &state.pool,
+                    AuditInput {
+                        actor_id: None,
+                        actor_email: normalized_email.clone(),
+                        action: "LOGIN_FAILED".to_string(),
+                        entity_type: "USER".to_string(),
+                        entity_id: normalized_email.clone(),
+                        before_state: None,
+                        after_state: None,
+                    },
+                )
+                .await?;
                 if let Some(ref ip_addr) = ip {
                     state.rate_limiter.check(
                         &format!("login-fail:{normalized_email}:{ip_addr}"),
@@ -395,7 +408,7 @@ pub async fn login(
             };
 
             let cookie = build_session_cookie(&state.config, &session_user);
-            let _ = write_audit_log(
+            write_audit_log(
                 &state.pool,
                 AuditInput {
                     actor_id: Some(id.clone()),
@@ -407,16 +420,32 @@ pub async fn login(
                     after_state: Some(json!({ "role": role })),
                 },
             )
-            .await;
+            .await?;
 
             Ok((jar.add(cookie), Json(json!({ "user": session_user }))).into_response())
         }
     }
 }
 
-pub async fn logout(jar: CookieJar) -> impl IntoResponse {
+pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    if let Some(session) = resolve_session_from_token(&state.pool, &state.config, token).await {
+        write_audit_log(
+            &state.pool,
+            AuditInput {
+                actor_id: Some(session.id.clone()),
+                actor_email: session.email,
+                action: "LOGOUT".to_string(),
+                entity_type: "USER".to_string(),
+                entity_id: session.id,
+                before_state: None,
+                after_state: None,
+            },
+        )
+        .await?;
+    }
     let cleared = build_clear_session_cookie();
-    (jar.add(cleared), Json(json!({ "ok": true })))
+    Ok((jar.add(cleared), Json(json!({ "ok": true }))).into_response())
 }
 
 pub async fn me(State(state): State<AppState>, jar: CookieJar) -> impl IntoResponse {

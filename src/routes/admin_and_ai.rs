@@ -14,7 +14,7 @@ use crate::{
         AI_PROVIDER_CONFIG_KEY, AiProviderConfig, generate_ai_completion, get_stored_ai_config,
         mask_ai_config,
     },
-    audit::{AuditInput, verify_audit_log_chain, write_audit_log},
+    audit::{AuditInput, append_audit_in_tx, verify_audit_log_chain},
     auth::{
         password::hash_password,
         session::{SESSION_COOKIE_NAME, require_api_session},
@@ -87,28 +87,36 @@ pub async fn patch_admin_config(
     )
     .await?;
 
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(Value,)> =
+        sqlx::query_as(r#"SELECT "valueJson" FROM "GovernanceConfig" WHERE key = $1 FOR UPDATE"#)
+            .bind(&body.key)
+            .fetch_optional(&mut *tx)
+            .await?;
+
     sqlx::query(
         r#"UPDATE "GovernanceConfig" SET "valueJson" = $1, "updatedById" = $2, "updatedAt" = NOW() WHERE key = $3"#,
     )
     .bind(&body.value_json)
     .bind(&session.id)
     .bind(&body.key)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
 
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
             action: "CONFIG_UPDATED".to_string(),
             entity_type: "GOVERNANCE_CONFIG".to_string(),
             entity_id: body.key,
-            before_state: None,
+            before_state: before.map(|b| b.0),
             after_state: Some(body.value_json),
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -169,7 +177,7 @@ pub async fn create_user(
     Json(body): Json<CreateUserBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -179,26 +187,62 @@ pub async fn create_user(
 
     let role = RoleCode::from_str_opt(&body.role_code)
         .ok_or_else(|| AppError::BadRequest("Invalid roleCode.".to_string()))?;
+    let email = body.email.trim().to_lowercase();
+    let name = body.name.trim().to_string();
+
+    let mut tx = state.pool.begin().await?;
     let role_row: (String,) = sqlx::query_as(r#"SELECT id FROM "Role" WHERE code::text = $1"#)
         .bind(role.as_str())
-        .fetch_one(&state.pool)
+        .fetch_one(&mut *tx)
         .await?;
 
     let id = uuid::Uuid::new_v4().to_string();
-    sqlx::query(
+    let insert_res = sqlx::query(
         r#"
         INSERT INTO "User" (id, email, name, "passwordHash", "roleId", "businessUnitId", "isActive", "sessionVersion", "createdAt", "updatedAt")
         VALUES ($1, $2, $3, $4, $5, $6, true, 1, NOW(), NOW())
         "#,
     )
     .bind(&id)
-    .bind(body.email.trim().to_lowercase())
-    .bind(body.name.trim())
+    .bind(&email)
+    .bind(&name)
     .bind(hash_password(&body.password))
     .bind(&role_row.0)
     .bind(&body.business_unit_id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
+    .await;
+
+    if let Err(err) = insert_res {
+        if let sqlx::Error::Database(ref db_err) = err
+            && db_err.code().as_deref() == Some("23505")
+        {
+            return Err(AppError::Conflict(
+                "A user with this email already exists.".to_string(),
+            ));
+        }
+        return Err(err.into());
+    }
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "USER_CREATED".to_string(),
+            entity_type: "USER".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(json!({
+                "email": email,
+                "name": name,
+                "role": role.as_str(),
+                "businessUnitId": body.business_unit_id,
+                "isActive": true,
+            })),
+        },
+    )
     .await?;
+    tx.commit().await?;
 
     Ok((StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response())
 }
@@ -217,7 +261,7 @@ pub async fn patch_user(
     Json(body): Json<PatchUserBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -225,26 +269,131 @@ pub async fn patch_user(
     )
     .await?;
 
-    if let Some(active) = body.is_active {
-        sqlx::query(r#"UPDATE "User" SET "isActive" = $1, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW() WHERE id = $2"#)
-            .bind(active)
-            .bind(&body.id)
-            .execute(&state.pool)
-            .await?;
+    let next_role = if let Some(ref rc) = body.role_code {
+        Some(
+            RoleCode::from_str_opt(rc)
+                .ok_or_else(|| AppError::BadRequest("Invalid roleCode.".to_string()))?,
+        )
+    } else {
+        None
+    };
+
+    if body.id == session.id {
+        if body.is_active == Some(false) {
+            return Err(AppError::BadRequest(
+                "Administrators cannot deactivate their own account.".to_string(),
+            ));
+        }
+        if let Some(nr) = next_role
+            && nr != RoleCode::Admin
+        {
+            return Err(AppError::BadRequest(
+                "Administrators cannot demote their own account.".to_string(),
+            ));
+        }
     }
-    if let Some(ref rc) = body.role_code
-        && let Some(role) = RoleCode::from_str_opt(rc)
-    {
+
+    let mut tx = state.pool.begin().await?;
+    let existing: Option<(bool, String, String)> = sqlx::query_as(
+        r#"
+        SELECT u."isActive", r.code::text, u.email
+        FROM "User" u
+        JOIN "Role" r ON r.id = u."roleId"
+        WHERE u.id = $1
+        FOR UPDATE OF u
+        "#,
+    )
+    .bind(&body.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((prev_active, prev_role_str, target_email)) = existing else {
+        return Err(AppError::NotFound("User not found.".to_string()));
+    };
+
+    let final_active = body.is_active.unwrap_or(prev_active);
+    let final_role_str = next_role
+        .map(|r| r.as_str().to_string())
+        .unwrap_or_else(|| prev_role_str.clone());
+
+    if prev_active && prev_role_str == "ADMIN" && (!final_active || final_role_str != "ADMIN") {
+        let other_admins: (i64,) = sqlx::query_as(
+            r#"
+            SELECT COUNT(*)
+            FROM "User" u
+            JOIN "Role" r ON r.id = u."roleId"
+            WHERE u."isActive" = true AND r.code::text = 'ADMIN' AND u.id <> $1
+            "#,
+        )
+        .bind(&body.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if other_admins.0 == 0 {
+            return Err(AppError::Conflict(
+                "Cannot leave the organisation with zero active administrators.".to_string(),
+            ));
+        }
+    }
+
+    if let Some(active) = body.is_active {
+        sqlx::query(
+            r#"UPDATE "User" SET "isActive" = $1, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW() WHERE id = $2"#,
+        )
+        .bind(active)
+        .bind(&body.id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if let Some(role) = next_role {
         let role_row: (String,) = sqlx::query_as(r#"SELECT id FROM "Role" WHERE code::text = $1"#)
             .bind(role.as_str())
-            .fetch_one(&state.pool)
+            .fetch_one(&mut *tx)
             .await?;
-        sqlx::query(r#"UPDATE "User" SET "roleId" = $1, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW() WHERE id = $2"#)
-                .bind(&role_row.0)
-                .bind(&body.id)
-                .execute(&state.pool)
-                .await?;
+        sqlx::query(
+            r#"UPDATE "User" SET "roleId" = $1, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW() WHERE id = $2"#,
+        )
+        .bind(&role_row.0)
+        .bind(&body.id)
+        .execute(&mut *tx)
+        .await?;
     }
+
+    if body.is_active.is_some() && final_active != prev_active {
+        let action = if final_active {
+            "USER_ACTIVATED"
+        } else {
+            "USER_DEACTIVATED"
+        };
+        append_audit_in_tx(
+            &mut tx,
+            AuditInput {
+                actor_id: Some(session.id.clone()),
+                actor_email: session.email.clone(),
+                action: action.to_string(),
+                entity_type: "USER".to_string(),
+                entity_id: body.id.clone(),
+                before_state: Some(json!({ "email": target_email, "isActive": prev_active, "role": prev_role_str })),
+                after_state: Some(json!({ "email": target_email, "isActive": final_active, "role": final_role_str })),
+            },
+        )
+        .await?;
+    }
+    if next_role.is_some() && final_role_str != prev_role_str {
+        append_audit_in_tx(
+            &mut tx,
+            AuditInput {
+                actor_id: Some(session.id),
+                actor_email: session.email,
+                action: "USER_ROLE_CHANGED".to_string(),
+                entity_type: "USER".to_string(),
+                entity_id: body.id,
+                before_state: Some(json!({ "email": target_email, "isActive": prev_active, "role": prev_role_str })),
+                after_state: Some(json!({ "email": target_email, "isActive": final_active, "role": final_role_str })),
+            },
+        )
+        .await?;
+    }
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -291,7 +440,7 @@ pub async fn create_business_unit(
     Json(body): Json<CreateBuBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -299,22 +448,41 @@ pub async fn create_business_unit(
     )
     .await?;
 
+    let mut tx = state.pool.begin().await?;
     let org: (String,) = sqlx::query_as(r#"SELECT id FROM "Organisation" LIMIT 1"#)
-        .fetch_one(&state.pool)
+        .fetch_one(&mut *tx)
         .await?;
     let id = uuid::Uuid::new_v4().to_string();
+    let code = body.code.trim().to_uppercase();
+    let name = body.name.trim().to_string();
+    let country = body.country.trim().to_string();
 
     sqlx::query(
         r#"INSERT INTO "BusinessUnit" (id, "organisationId", code, name, country, "headName", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())"#,
     )
     .bind(&id)
     .bind(&org.0)
-    .bind(body.code.trim().to_uppercase())
-    .bind(body.name.trim())
-    .bind(body.country.trim())
+    .bind(&code)
+    .bind(&name)
+    .bind(&country)
     .bind(&body.head_name)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "BU_CREATED".to_string(),
+            entity_type: "BUSINESS_UNIT".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(json!({ "code": code, "name": name, "country": country })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok((StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response())
 }
@@ -376,7 +544,7 @@ pub async fn patch_alert_rule(
     Json(body): Json<PatchAlertBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -384,22 +552,37 @@ pub async fn patch_alert_rule(
     )
     .await?;
 
+    let mut tx = state.pool.begin().await?;
+    let before_row: Option<(String, bool, String, Option<String>)> = sqlx::query_as(
+        r#"SELECT "eventType", "isEnabled", channel::text, "telegramChatId" FROM "AlertRule" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&body.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((event_type, prev_enabled, prev_channel, prev_chat)) = before_row else {
+        return Err(AppError::NotFound("Alert rule not found.".to_string()));
+    };
+
     if let Some(enabled) = body.is_enabled {
         sqlx::query(
             r#"UPDATE "AlertRule" SET "isEnabled" = $1, "updatedAt" = NOW() WHERE id = $2"#,
         )
         .bind(enabled)
         .bind(&body.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     }
-    if let Some(ch) = body.channel.as_deref().and_then(AlertChannel::from_str_opt) {
-        sqlx::query(r#"UPDATE "AlertRule" SET channel = $1::"AlertChannel", "updatedAt" = NOW() WHERE id = $2"#)
-            .bind(ch.as_str())
-            .bind(&body.id)
-            .execute(&state.pool)
-            .await?;
+    let next_channel = body.channel.as_deref().and_then(AlertChannel::from_str_opt);
+    if let Some(ch) = next_channel {
+        sqlx::query(
+            r#"UPDATE "AlertRule" SET channel = $1::"AlertChannel", "updatedAt" = NOW() WHERE id = $2"#,
+        )
+        .bind(ch.as_str())
+        .bind(&body.id)
+        .execute(&mut *tx)
+        .await?;
     }
+    let webhook_updated = body.webhook_url.is_some();
     if let Some(ref wh) = body.webhook_url {
         let enc = encrypt_secret(&state.config, wh);
         sqlx::query(
@@ -407,7 +590,7 @@ pub async fn patch_alert_rule(
         )
         .bind(&enc)
         .bind(&body.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     }
     if let Some(ref chat_id) = body.telegram_chat_id {
@@ -416,9 +599,35 @@ pub async fn patch_alert_rule(
         )
         .bind(chat_id.trim())
         .bind(&body.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     }
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "ALERT_RULE_UPDATED".to_string(),
+            entity_type: "ALERT_RULE".to_string(),
+            entity_id: body.id,
+            before_state: Some(json!({
+                "eventType": event_type,
+                "isEnabled": prev_enabled,
+                "channel": prev_channel,
+                "telegramChatId": prev_chat,
+            })),
+            after_state: Some(json!({
+                "eventType": event_type,
+                "isEnabled": body.is_enabled.unwrap_or(prev_enabled),
+                "channel": next_channel.map(|c| c.as_str().to_string()).unwrap_or(prev_channel),
+                "telegramChatId": body.telegram_chat_id.as_deref().map(str::trim).map(ToString::to_string).or(prev_chat),
+                "webhookUpdated": webhook_updated,
+            })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -527,12 +736,14 @@ pub async fn patch_ai_config(
     .await?;
 
     let existing = get_stored_ai_config(&state.pool, &state.config).await;
-    if body.api_key.trim().is_empty() {
-        body.api_key = existing.api_key;
+    let key_rotated = !body.api_key.trim().is_empty();
+    if !key_rotated {
+        body.api_key = existing.api_key.clone();
     }
     body.api_key = encrypt_secret(&state.config, &body.api_key);
     let val_json = serde_json::to_value(&body).unwrap_or_default();
 
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"
         INSERT INTO "GovernanceConfig" (id, key, "valueJson", description, "updatedById", "updatedAt")
@@ -544,8 +755,32 @@ pub async fn patch_ai_config(
     .bind(AI_PROVIDER_CONFIG_KEY)
     .bind(&val_json)
     .bind(&session.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "AI_CONFIG_UPDATED".to_string(),
+            entity_type: "AI_CONFIG".to_string(),
+            entity_id: AI_PROVIDER_CONFIG_KEY.to_string(),
+            before_state: Some(json!({
+                "provider": existing.provider,
+                "model": existing.model,
+                "baseUrl": existing.base_url,
+            })),
+            after_state: Some(json!({
+                "provider": body.provider,
+                "model": body.model,
+                "baseUrl": body.base_url,
+                "apiKeyRotated": key_rotated,
+            })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }

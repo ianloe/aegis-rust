@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
+    audit::{AuditInput, append_audit_in_tx},
     auth::{
         session::{SESSION_COOKIE_NAME, require_api_session},
         telemetry_key::authenticate_telemetry_or_session,
@@ -101,7 +102,7 @@ pub async fn patch_discovery(
     Json(body): Json<PatchDiscoveryBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -111,6 +112,19 @@ pub async fn patch_discovery(
 
     let status = DiscoveryStatus::from_str_opt(&body.status)
         .ok_or_else(|| AppError::BadRequest("Invalid discovery status.".to_string()))?;
+
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String, Option<String>)> = sqlx::query_as(
+        r#"SELECT status::text, notes FROM "ShadowAiCandidate" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&body.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((prev_status, prev_notes)) = before else {
+        return Err(AppError::NotFound(
+            "Shadow AI candidate not found.".to_string(),
+        ));
+    };
 
     sqlx::query(
         r#"
@@ -122,8 +136,25 @@ pub async fn patch_discovery(
     .bind(status.as_str())
     .bind(&body.notes)
     .bind(&body.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "DISCOVERY_UPDATED".to_string(),
+            entity_type: "SHADOW_AI".to_string(),
+            entity_id: body.id,
+            before_state: Some(json!({ "status": prev_status, "notes": prev_notes })),
+            after_state: Some(
+                json!({ "status": status.as_str(), "notes": body.notes.or(prev_notes) }),
+            ),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }

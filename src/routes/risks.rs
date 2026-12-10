@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    audit::{AuditInput, write_audit_log},
+    audit::{AuditInput, append_audit_in_tx},
     auth::session::{SESSION_COOKIE_NAME, require_api_session},
     csv_util::{parse_csv, to_csv},
     error::{AppError, AppResult},
@@ -166,6 +166,7 @@ pub async fn create_risk(
         .and_then(RiskTreatment::from_str_opt)
         .unwrap_or(RiskTreatment::Mitigate);
 
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"
         INSERT INTO "Risk"
@@ -191,11 +192,11 @@ pub async fn create_risk(
     .bind(body.financial_exposure)
     .bind(&session.id)
     .bind(tr.as_str())
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
 
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
@@ -206,7 +207,8 @@ pub async fn create_risk(
             after_state: Some(json!({ "riskCode": code, "title": body.title })),
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
 
     Ok((
         StatusCode::CREATED,
@@ -238,34 +240,84 @@ pub async fn update_risk(
     )
     .await?;
 
-    let risk_row: Option<(String,)> =
-        sqlx::query_as(r#"SELECT "assetId" FROM "Risk" WHERE id = $1"#)
-            .bind(&body.id)
-            .fetch_optional(&state.pool)
-            .await?;
-    let Some((asset_id,)) = risk_row else {
+    let mut tx = state.pool.begin().await?;
+    let risk_row: Option<(String, String, i32, i32)> = sqlx::query_as(
+        r#"SELECT "assetId", status::text, "residualLikelihood", "residualImpact" FROM "Risk" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&body.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((asset_id, prev_status, prev_rl, prev_ri)) = risk_row else {
         return Err(AppError::NotFound("Risk not found.".to_string()));
     };
     let scope = load_asset_scope(&state.pool, &asset_id).await?;
     ensure_asset_write(&session, &scope)?;
 
+    let mut next_status = prev_status.clone();
+    let mut next_rl = prev_rl;
+    let mut next_ri = prev_ri;
+
     if let Some(st) = body.status.as_deref().and_then(RiskStatus::from_str_opt) {
+        next_status = st.as_str().to_string();
         sqlx::query(
             r#"UPDATE "Risk" SET status = $1::"RiskStatus", "updatedAt" = NOW() WHERE id = $2"#,
         )
         .bind(st.as_str())
         .bind(&body.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     }
     if let (Some(rl), Some(ri)) = (body.residual_likelihood, body.residual_impact) {
+        next_rl = rl.clamp(1, 5);
+        next_ri = ri.clamp(1, 5);
         sqlx::query(r#"UPDATE "Risk" SET "residualLikelihood" = $1, "residualImpact" = $2, "updatedAt" = NOW() WHERE id = $3"#)
-            .bind(rl.clamp(1, 5))
-            .bind(ri.clamp(1, 5))
+            .bind(next_rl)
+            .bind(next_ri)
             .bind(&body.id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
+    } else if let Some(rl) = body.residual_likelihood {
+        next_rl = rl.clamp(1, 5);
+        sqlx::query(
+            r#"UPDATE "Risk" SET "residualLikelihood" = $1, "updatedAt" = NOW() WHERE id = $2"#,
+        )
+        .bind(next_rl)
+        .bind(&body.id)
+        .execute(&mut *tx)
+        .await?;
+    } else if let Some(ri) = body.residual_impact {
+        next_ri = ri.clamp(1, 5);
+        sqlx::query(
+            r#"UPDATE "Risk" SET "residualImpact" = $1, "updatedAt" = NOW() WHERE id = $2"#,
+        )
+        .bind(next_ri)
+        .bind(&body.id)
+        .execute(&mut *tx)
+        .await?;
     }
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "RISK_UPDATED".to_string(),
+            entity_type: "RISK".to_string(),
+            entity_id: body.id,
+            before_state: Some(json!({
+                "status": prev_status,
+                "residualLikelihood": prev_rl,
+                "residualImpact": prev_ri,
+            })),
+            after_state: Some(json!({
+                "status": next_status,
+                "residualLikelihood": next_rl,
+                "residualImpact": next_ri,
+            })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -535,6 +587,7 @@ pub async fn create_control(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| format!("CTL-{}", (Utc::now().timestamp_millis() % 900) + 100));
 
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"
         INSERT INTO "Control"
@@ -548,8 +601,23 @@ pub async fn create_control(
     .bind(body.description.unwrap_or_default().trim())
     .bind(&session.id)
     .bind(body.test_frequency.unwrap_or_else(|| "QUARTERLY".to_string()))
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "CONTROL_CREATED".to_string(),
+            entity_type: "CONTROL".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(json!({ "controlCode": code })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok((
         StatusCode::CREATED,
@@ -572,7 +640,7 @@ pub async fn patch_control(
     Json(body): Json<TestControlBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -582,6 +650,17 @@ pub async fn patch_control(
 
     let eff = ControlEffectiveness::from_str_opt(&body.effectiveness)
         .ok_or_else(|| AppError::BadRequest("Invalid effectiveness.".to_string()))?;
+
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String, Option<String>)> = sqlx::query_as(
+        r#"SELECT effectiveness::text, "testNotes" FROM "Control" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&body.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((prev_eff, prev_notes)) = before else {
+        return Err(AppError::NotFound("Control not found.".to_string()));
+    };
 
     sqlx::query(
         r#"
@@ -593,8 +672,25 @@ pub async fn patch_control(
     .bind(eff.as_str())
     .bind(&body.test_notes)
     .bind(&body.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "CONTROL_UPDATED".to_string(),
+            entity_type: "CONTROL".to_string(),
+            entity_id: body.id,
+            before_state: Some(json!({ "effectiveness": prev_eff, "testNotes": prev_notes })),
+            after_state: Some(
+                json!({ "effectiveness": eff.as_str(), "testNotes": body.test_notes }),
+            ),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -713,6 +809,8 @@ pub async fn create_incident(
         .and_then(Severity::from_str_opt)
         .unwrap_or(Severity::Medium);
 
+    let title = body.title.trim().to_string();
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"
         INSERT INTO "Incident"
@@ -724,14 +822,31 @@ pub async fn create_incident(
     .bind(&id)
     .bind(&code)
     .bind(&body.asset_id)
-    .bind(body.title.trim())
+    .bind(&title)
     .bind(body.is_near_miss.unwrap_or(false))
     .bind(sev.as_str())
     .bind(body.description.unwrap_or_default().trim())
     .bind(&body.regulatory_framework)
     .bind(&session.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "INCIDENT_CREATED".to_string(),
+            entity_type: "INCIDENT".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(
+                json!({ "incidentCode": code, "title": title, "severity": sev.as_str() }),
+            ),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok((
         StatusCode::CREATED,
@@ -777,6 +892,17 @@ pub async fn patch_incident(
     let st = IncidentStatus::from_str_opt(&body.status)
         .ok_or_else(|| AppError::BadRequest("Invalid incident status.".to_string()))?;
 
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        r#"SELECT status::text, "rootCause", "lessonsLearned" FROM "Incident" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&body.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((prev_status, prev_rc, prev_ll)) = before else {
+        return Err(AppError::NotFound("Incident not found.".to_string()));
+    };
+
     sqlx::query(
         r#"
         UPDATE "Incident"
@@ -791,8 +917,29 @@ pub async fn patch_incident(
     .bind(&body.root_cause)
     .bind(&body.lessons_learned)
     .bind(&body.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "INCIDENT_UPDATED".to_string(),
+            entity_type: "INCIDENT".to_string(),
+            entity_id: body.id,
+            before_state: Some(
+                json!({ "status": prev_status, "rootCause": prev_rc, "lessonsLearned": prev_ll }),
+            ),
+            after_state: Some(json!({
+                "status": st.as_str(),
+                "rootCause": body.root_cause.or(prev_rc),
+                "lessonsLearned": body.lessons_learned.or(prev_ll),
+            })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -905,6 +1052,8 @@ pub async fn create_action(
         .map(|d| d.with_timezone(&Utc))
         .unwrap_or_else(|| Utc::now() + chrono::Duration::days(14));
 
+    let title = body.title.trim().to_string();
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"
         INSERT INTO "Action"
@@ -913,14 +1062,29 @@ pub async fn create_action(
         "#,
     )
     .bind(&id)
-    .bind(body.title.trim())
+    .bind(&title)
     .bind(&body.description)
     .bind(&body.asset_id)
     .bind(&session.id)
     .bind(due)
     .bind(body.source_type.unwrap_or_else(|| "MANUAL".to_string()))
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "ACTION_CREATED".to_string(),
+            entity_type: "ACTION".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(json!({ "title": title, "assetId": body.asset_id })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok((StatusCode::CREATED, Json(json!({ "action": { "id": id } }))).into_response())
 }
@@ -966,13 +1130,38 @@ pub async fn patch_action(
     let st = ActionStatus::from_str_opt(&body.status)
         .ok_or_else(|| AppError::BadRequest("Invalid action status.".to_string()))?;
 
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String,)> =
+        sqlx::query_as(r#"SELECT status::text FROM "Action" WHERE id = $1 FOR UPDATE"#)
+            .bind(&body.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((prev_status,)) = before else {
+        return Err(AppError::NotFound("Action not found.".to_string()));
+    };
+
     sqlx::query(
         r#"UPDATE "Action" SET status = $1::"ActionStatus", "updatedAt" = NOW() WHERE id = $2"#,
     )
     .bind(st.as_str())
     .bind(&body.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "ACTION_UPDATED".to_string(),
+            entity_type: "ACTION".to_string(),
+            entity_id: body.id,
+            before_state: Some(json!({ "status": prev_status })),
+            after_state: Some(json!({ "status": st.as_str() })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }

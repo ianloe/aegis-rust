@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    audit::{AuditInput, write_audit_log},
+    audit::{AuditInput, append_audit_in_tx},
     auth::session::{SESSION_COOKIE_NAME, require_api_session},
     error::{AppError, AppResult},
     governance::{
@@ -100,7 +100,7 @@ pub async fn create_mapping(
     Json(body): Json<CreateMappingBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -115,6 +115,7 @@ pub async fn create_mapping(
         .unwrap_or(MappingCoverage::Full);
 
     let id = uuid::Uuid::new_v4().to_string();
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"
         INSERT INTO "ControlMapping" (id, "controlId", "requirementId", coverage, notes)
@@ -127,8 +128,27 @@ pub async fn create_mapping(
     .bind(&body.requirement_id)
     .bind(cov.as_str())
     .bind(&body.notes)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "MAPPING_CREATED".to_string(),
+            entity_type: "CONTROL_MAPPING".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(json!({
+                "controlId": body.control_id,
+                "requirementId": body.requirement_id,
+                "coverage": cov.as_str(),
+            })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok((StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response())
 }
@@ -144,7 +164,7 @@ pub async fn delete_mapping(
     Query(q): Query<IdQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -152,10 +172,40 @@ pub async fn delete_mapping(
     )
     .await?;
 
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String, String, String)> = sqlx::query_as(
+        r#"SELECT "controlId", "requirementId", coverage::text FROM "ControlMapping" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&q.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((control_id, requirement_id, coverage)) = before else {
+        return Err(AppError::NotFound("Control mapping not found.".to_string()));
+    };
+
     sqlx::query(r#"DELETE FROM "ControlMapping" WHERE id = $1"#)
         .bind(&q.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "MAPPING_DELETED".to_string(),
+            entity_type: "CONTROL_MAPPING".to_string(),
+            entity_id: q.id,
+            before_state: Some(json!({
+                "controlId": control_id,
+                "requirementId": requirement_id,
+                "coverage": coverage,
+            })),
+            after_state: None,
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -377,6 +427,7 @@ pub async fn create_gate(
     let id = uuid::Uuid::new_v4().to_string();
     let snapshot_json = serde_json::to_value(&readiness).unwrap_or_default();
 
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"
         INSERT INTO "StageGateRequest"
@@ -397,8 +448,28 @@ pub async fn create_gate(
     .bind(readiness.passed)
     .bind(&snapshot_json)
     .bind(&body.justification)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "STAGE_GATE_CREATED".to_string(),
+            entity_type: "STAGE_GATE".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(json!({
+                "assetId": asset_id,
+                "targetLifecycleStage": target_stage.as_str(),
+                "targetAutonomyLevel": target_aut.as_str(),
+                "readinessPassed": readiness.passed,
+            })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     let _ = dispatch_alert(
         &state.pool,
@@ -465,6 +536,13 @@ pub async fn patch_gate(
     ensure_asset_write(&session, &scope)?;
 
     let mut tx = state.pool.begin().await?;
+    let prev_row: Option<(String,)> =
+        sqlx::query_as(r#"SELECT status::text FROM "StageGateRequest" WHERE id = $1 FOR UPDATE"#)
+            .bind(&body.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let prev_status = prev_row.map(|r| r.0);
+
     sqlx::query(
         r#"
         UPDATE "StageGateRequest"
@@ -496,6 +574,22 @@ pub async fn patch_gate(
         .execute(&mut *tx)
         .await?;
     }
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "STAGE_GATE_REVIEWED".to_string(),
+            entity_type: "STAGE_GATE".to_string(),
+            entity_id: body.id,
+            before_state: prev_status.map(|s| json!({ "status": s })),
+            after_state: Some(
+                json!({ "status": status.as_str(), "decisionNotes": body.decision_notes }),
+            ),
+        },
+    )
+    .await?;
     tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
@@ -610,6 +704,15 @@ pub async fn upsert_vendor(
         .unwrap_or(VendorReviewStatus::Pending);
 
     let id = uuid::Uuid::new_v4().to_string();
+    let vendor_name = body.vendor_name.trim().to_string();
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String, String)> = sqlx::query_as(
+        r#"SELECT "vendorName", status::text FROM "VendorAssessment" WHERE "assetId" = $1 FOR UPDATE"#,
+    )
+    .bind(&scope.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
     sqlx::query(
         r#"
         INSERT INTO "VendorAssessment"
@@ -631,7 +734,7 @@ pub async fn upsert_vendor(
     )
     .bind(&id)
     .bind(&scope.id)
-    .bind(body.vendor_name.trim())
+    .bind(&vendor_name)
     .bind(&body.model_name)
     .bind(&body.model_card_url)
     .bind(body.data_residency.trim())
@@ -641,8 +744,23 @@ pub async fn upsert_vendor(
     .bind(status.as_str())
     .bind(&body.notes)
     .bind(&session.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "VENDOR_UPSERTED".to_string(),
+            entity_type: "VENDOR_ASSESSMENT".to_string(),
+            entity_id: scope.id,
+            before_state: before.map(|(v, s)| json!({ "vendorName": v, "status": s })),
+            after_state: Some(json!({ "vendorName": vendor_name, "status": status.as_str() })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok((StatusCode::CREATED, Json(json!({ "ok": true }))).into_response())
 }
@@ -797,6 +915,7 @@ pub async fn upload_evidence(
     }
 
     let id = uuid::Uuid::new_v4().to_string();
+    let mut tx = state.pool.begin().await?;
     if let Some(bytes) = file_bytes {
         tokio::fs::create_dir_all(&state.config.upload_dir)
             .await
@@ -829,7 +948,7 @@ pub async fn upload_evidence(
         .bind(&entity_id)
         .bind(&resolved_asset_id)
         .bind(&session.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     } else {
         sqlx::query(
@@ -846,23 +965,24 @@ pub async fn upload_evidence(
         .bind(&entity_id)
         .bind(&resolved_asset_id)
         .bind(&session.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     }
 
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
             action: "EVIDENCE_UPLOADED".to_string(),
-            entity_type,
+            entity_type: normalized_entity_type,
             entity_id,
             before_state: None,
             after_state: Some(json!({ "id": id, "title": title })),
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
 
     Ok((StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response())
 }
@@ -906,10 +1026,35 @@ pub async fn delete_evidence(
         ));
     }
 
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String, String)> =
+        sqlx::query_as(r#"SELECT title, type::text FROM "Evidence" WHERE id = $1 FOR UPDATE"#)
+            .bind(&q.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((ev_title, ev_type)) = before else {
+        return Err(AppError::NotFound("Evidence item not found.".to_string()));
+    };
+
     sqlx::query(r#"DELETE FROM "Evidence" WHERE id = $1"#)
         .bind(&q.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "EVIDENCE_DELETED".to_string(),
+            entity_type: "EVIDENCE".to_string(),
+            entity_id: q.id,
+            before_state: Some(json!({ "title": ev_title, "type": ev_type, "entityType": entity_type, "entityId": entity_id })),
+            after_state: None,
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }

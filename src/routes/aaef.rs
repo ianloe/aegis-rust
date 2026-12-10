@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    audit::{AuditInput, write_audit_log},
+    audit::{AuditInput, append_audit_in_tx},
     auth::session::{SESSION_COOKIE_NAME, require_api_session},
     error::{AppError, AppResult},
     governance::{
@@ -333,10 +333,8 @@ pub async fn create_appraisal(
         .execute(&mut *tx)
         .await?;
     }
-    tx.commit().await?;
-
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
@@ -349,7 +347,8 @@ pub async fn create_appraisal(
             ),
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
 
     Ok((
         StatusCode::CREATED,
@@ -398,11 +397,22 @@ pub async fn patch_appraisal(
     let scope = load_asset_scope(&state.pool, &asset_id).await?;
     ensure_asset_write(&session, &scope)?;
 
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        r#"SELECT "overrideProfileId", "overrideReason", "signedOffById" FROM "AaefAppraisal" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&body.appraisal_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((prev_override, prev_reason, prev_signoff)) = before else {
+        return Err(AppError::NotFound("AAEF appraisal not found.".to_string()));
+    };
+
     if let Some(ref code) = body.override_profile_code {
         let p: Option<(String,)> =
             sqlx::query_as(r#"SELECT id FROM "PerformanceProfile" WHERE code::text = $1"#)
                 .bind(code)
-                .fetch_optional(&state.pool)
+                .fetch_optional(&mut *tx)
                 .await?;
         let Some((p_id,)) = p else {
             return Err(AppError::BadRequest(
@@ -420,7 +430,7 @@ pub async fn patch_appraisal(
         .bind(&body.override_reason)
         .bind(&session.id)
         .bind(&body.appraisal_id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     } else {
         sqlx::query(
@@ -432,9 +442,32 @@ pub async fn patch_appraisal(
         )
         .bind(&session.id)
         .bind(&body.appraisal_id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     }
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id.clone()),
+            actor_email: session.email,
+            action: "AAEF_APPRAISAL_SIGNED_OFF".to_string(),
+            entity_type: "AAEF_APPRAISAL".to_string(),
+            entity_id: body.appraisal_id,
+            before_state: Some(json!({
+                "overrideProfileId": prev_override,
+                "overrideReason": prev_reason,
+                "signedOffById": prev_signoff,
+            })),
+            after_state: Some(json!({
+                "overrideProfileCode": body.override_profile_code,
+                "overrideReason": body.override_reason,
+                "signedOffById": session.id,
+            })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -592,11 +625,8 @@ pub async fn create_breach(
         },
     )
     .await?;
-    tx.commit().await?;
-
-    let _ = dispatch_alert(&state.pool, &state.config, res.alert_payload).await;
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
@@ -607,7 +637,10 @@ pub async fn create_breach(
             after_state: Some(json!({ "severity": res.severity, "nextGate": res.next_gate })),
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
+
+    let _ = dispatch_alert(&state.pool, &state.config, res.alert_payload).await;
 
     Ok((
         StatusCode::CREATED,
@@ -657,6 +690,16 @@ pub async fn close_breach(
     let scope = load_asset_scope(&state.pool, &asset_id).await?;
     ensure_asset_write(&session, &scope)?;
 
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String,)> =
+        sqlx::query_as(r#"SELECT status FROM "BoundaryBreach" WHERE id = $1 FOR UPDATE"#)
+            .bind(&body.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((prev_status,)) = before else {
+        return Err(AppError::NotFound("Boundary breach not found.".to_string()));
+    };
+
     sqlx::query(
         r#"
         UPDATE "BoundaryBreach"
@@ -669,8 +712,23 @@ pub async fn close_breach(
     .bind(&body.closure_notes)
     .bind(&body.closure_evidence_url)
     .bind(&body.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "BOUNDARY_BREACH_CLOSED".to_string(),
+            entity_type: "BOUNDARY_BREACH".to_string(),
+            entity_id: body.id,
+            before_state: Some(json!({ "status": prev_status })),
+            after_state: Some(json!({ "status": "CLOSED", "closureNotes": body.closure_notes })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }

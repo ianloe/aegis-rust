@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    audit::{AuditInput, write_audit_log},
+    audit::{AuditInput, append_audit_in_tx},
     auth::{
         session::{SESSION_COOKIE_NAME, require_api_session},
         telemetry_key::{
@@ -121,6 +121,8 @@ pub async fn create_telemetry_key(
         .expires_in_days
         .map(|d| Utc::now() + chrono::Duration::days(d));
 
+    let key_name = body.name.trim().to_string();
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"
         INSERT INTO "TelemetryApiKey"
@@ -129,18 +131,18 @@ pub async fn create_telemetry_key(
         "#,
     )
     .bind(&id)
-    .bind(body.name.trim())
+    .bind(&key_name)
     .bind(&key_prefix)
     .bind(&key_hash)
     .bind(&allowed)
     .bind(expires_at)
     .bind(body.max_benefit_amount)
     .bind(&session.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
 
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
@@ -148,10 +150,13 @@ pub async fn create_telemetry_key(
             entity_type: "TELEMETRY_API_KEY".to_string(),
             entity_id: id.clone(),
             before_state: None,
-            after_state: Some(json!({ "name": body.name, "keyPrefix": key_prefix })),
+            after_state: Some(
+                json!({ "name": key_name, "keyPrefix": key_prefix, "allowedAssetCodes": allowed }),
+            ),
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
 
     Ok((
         StatusCode::CREATED,
@@ -180,7 +185,7 @@ pub async fn patch_telemetry_key(
     Json(body): Json<ToggleKeyBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -188,11 +193,39 @@ pub async fn patch_telemetry_key(
     )
     .await?;
 
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String, bool)> = sqlx::query_as(
+        r#"SELECT name, "isActive" FROM "TelemetryApiKey" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&body.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((name, prev_active)) = before else {
+        return Err(AppError::NotFound(
+            "Telemetry API key not found.".to_string(),
+        ));
+    };
+
     sqlx::query(r#"UPDATE "TelemetryApiKey" SET "isActive" = $1 WHERE id = $2"#)
         .bind(body.is_active)
         .bind(&body.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "TELEMETRY_KEY_UPDATED".to_string(),
+            entity_type: "TELEMETRY_API_KEY".to_string(),
+            entity_id: body.id,
+            before_state: Some(json!({ "name": name, "isActive": prev_active })),
+            after_state: Some(json!({ "name": name, "isActive": body.is_active })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -208,7 +241,7 @@ pub async fn delete_telemetry_key(
     Query(q): Query<IdQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -216,10 +249,38 @@ pub async fn delete_telemetry_key(
     )
     .await?;
 
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String, String)> = sqlx::query_as(
+        r#"SELECT name, "keyPrefix" FROM "TelemetryApiKey" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&q.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((name, key_prefix)) = before else {
+        return Err(AppError::NotFound(
+            "Telemetry API key not found.".to_string(),
+        ));
+    };
+
     sqlx::query(r#"DELETE FROM "TelemetryApiKey" WHERE id = $1"#)
         .bind(&q.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "TELEMETRY_KEY_REVOKED".to_string(),
+            entity_type: "TELEMETRY_API_KEY".to_string(),
+            entity_id: q.id,
+            before_state: Some(json!({ "name": name, "keyPrefix": key_prefix })),
+            after_state: None,
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }

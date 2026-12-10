@@ -11,6 +11,7 @@ use serde_json::json;
 use std::collections::HashMap;
 
 use crate::{
+    audit::{AuditInput, append_audit_in_tx},
     auth::session::{SESSION_COOKIE_NAME, require_api_session},
     error::{AppError, AppResult},
     governance::roi_engine::{
@@ -235,7 +236,8 @@ pub async fn create_roi_item(
         .unwrap_or(Currency::Sgd);
     let id = uuid::Uuid::new_v4().to_string();
 
-    if body.item_type.eq_ignore_ascii_case("COST") {
+    let mut tx = state.pool.begin().await?;
+    let action = if body.item_type.eq_ignore_ascii_case("COST") {
         let cat =
             CostCategory::from_str_opt(&body.category).unwrap_or(CostCategory::InferenceCompute);
         sqlx::query(
@@ -251,8 +253,9 @@ pub async fn create_roi_item(
         .bind(body.amount.unwrap_or(0.0))
         .bind(cur.as_str())
         .bind(body.quarter.trim())
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+        "ROI_COST_CREATED"
     } else {
         let cat =
             BenefitCategory::from_str_opt(&body.category).unwrap_or(BenefitCategory::CostAvoided);
@@ -277,9 +280,29 @@ pub async fn create_roi_item(
         .bind(cur.as_str())
         .bind(body.quarter.trim())
         .bind(conf.as_str())
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
-    }
+        "ROI_BENEFIT_CREATED"
+    };
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: action.to_string(),
+            entity_type: "ROI_ITEM".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(json!({
+                "assetId": scope.id,
+                "itemType": body.item_type,
+                "quarter": body.quarter,
+            })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok((StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response())
 }
@@ -306,12 +329,14 @@ pub async fn delete_roi_item(
     .await?;
 
     if q.item_type.as_deref() == Some("COST") {
-        let existing: Option<(String,)> =
-            sqlx::query_as(r#"SELECT "assetId" FROM "CostItem" WHERE id = $1"#)
-                .bind(&q.id)
-                .fetch_optional(&state.pool)
-                .await?;
-        let Some((asset_id,)) = existing else {
+        let mut tx = state.pool.begin().await?;
+        let existing: Option<(String, String, f64)> = sqlx::query_as(
+            r#"SELECT "assetId", description, amount FROM "CostItem" WHERE id = $1 FOR UPDATE"#,
+        )
+        .bind(&q.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((asset_id, desc, amount)) = existing else {
             return Err(AppError::NotFound("Cost item not found.".to_string()));
         };
         let scope = load_asset_scope(&state.pool, &asset_id).await?;
@@ -319,15 +344,33 @@ pub async fn delete_roi_item(
         sqlx::query(r#"DELETE FROM "CostItem" WHERE id = $1 AND "assetId" = $2"#)
             .bind(&q.id)
             .bind(&scope.id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
+        append_audit_in_tx(
+            &mut tx,
+            AuditInput {
+                actor_id: Some(session.id),
+                actor_email: session.email,
+                action: "ROI_COST_DELETED".to_string(),
+                entity_type: "ROI_ITEM".to_string(),
+                entity_id: q.id,
+                before_state: Some(
+                    json!({ "assetId": asset_id, "description": desc, "amount": amount }),
+                ),
+                after_state: None,
+            },
+        )
+        .await?;
+        tx.commit().await?;
     } else {
-        let existing: Option<(String,)> =
-            sqlx::query_as(r#"SELECT "assetId" FROM "BenefitItem" WHERE id = $1"#)
-                .bind(&q.id)
-                .fetch_optional(&state.pool)
-                .await?;
-        let Some((asset_id,)) = existing else {
+        let mut tx = state.pool.begin().await?;
+        let existing: Option<(String, String, f64)> = sqlx::query_as(
+            r#"SELECT "assetId", description, "plannedAmount" FROM "BenefitItem" WHERE id = $1 FOR UPDATE"#,
+        )
+        .bind(&q.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((asset_id, desc, planned)) = existing else {
             return Err(AppError::NotFound("Benefit item not found.".to_string()));
         };
         let scope = load_asset_scope(&state.pool, &asset_id).await?;
@@ -335,8 +378,24 @@ pub async fn delete_roi_item(
         sqlx::query(r#"DELETE FROM "BenefitItem" WHERE id = $1 AND "assetId" = $2"#)
             .bind(&q.id)
             .bind(&scope.id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
+        append_audit_in_tx(
+            &mut tx,
+            AuditInput {
+                actor_id: Some(session.id),
+                actor_email: session.email,
+                action: "ROI_BENEFIT_DELETED".to_string(),
+                entity_type: "ROI_ITEM".to_string(),
+                entity_id: q.id,
+                before_state: Some(
+                    json!({ "assetId": asset_id, "description": desc, "plannedAmount": planned }),
+                ),
+                after_state: None,
+            },
+        )
+        .await?;
+        tx.commit().await?;
     }
 
     Ok(Json(json!({ "ok": true })).into_response())

@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
+    audit::{AuditInput, append_audit_in_tx},
     auth::session::{SESSION_COOKIE_NAME, require_api_session},
     error::{AppError, AppResult},
     models::{
@@ -194,6 +195,7 @@ pub async fn post_assurance(
 
     let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("");
     let id = uuid::Uuid::new_v4().to_string();
+    let mut tx = state.pool.begin().await?;
 
     match kind {
         "BOM" => {
@@ -219,7 +221,7 @@ pub async fn post_assurance(
             .bind(body.get("version").and_then(|v| v.as_str()).unwrap_or("1.0"))
             .bind(body.get("provider").and_then(|v| v.as_str()))
             .bind(body.get("isApproved").and_then(|v| v.as_bool()).unwrap_or(true))
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
         }
         "DATA_SOURCE" => {
@@ -246,7 +248,7 @@ pub async fn post_assurance(
             .bind(cl.as_str())
             .bind(body.get("piiIncluded").and_then(|v| v.as_bool()).unwrap_or(false))
             .bind(body.get("retentionPolicy").and_then(|v| v.as_str()))
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
         }
         "EVAL" => {
@@ -274,7 +276,7 @@ pub async fn post_assurance(
             .bind(threshold)
             .bind(pass_rate >= threshold)
             .bind(body.get("notes").and_then(|v| v.as_str()))
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
         }
         "EXCEPTION" => {
@@ -302,7 +304,7 @@ pub async fn post_assurance(
             .bind(body.get("justification").and_then(|v| v.as_str()).unwrap_or(""))
             .bind(body.get("compensatingControls").and_then(|v| v.as_str()).unwrap_or(""))
             .bind(&session.name)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
         }
         "ATTESTATION" => {
@@ -315,7 +317,7 @@ pub async fn post_assurance(
             .bind(body.get("businessUnit").and_then(|v| v.as_str()).unwrap_or("Enterprise"))
             .bind(&session.name)
             .bind(&session.email)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
         }
         "MCP" => {
@@ -346,7 +348,7 @@ pub async fn post_assurance(
             .bind(tier.as_str())
             .bind(body.get("requiresHitl").and_then(|v| v.as_bool()).unwrap_or(false))
             .bind(body.get("isApproved").and_then(|v| v.as_bool()).unwrap_or(true))
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
         }
         "A2A" => {
@@ -375,11 +377,26 @@ pub async fn post_assurance(
             .bind(body.get("maxHopDepth").and_then(|v| v.as_i64()).unwrap_or(2) as i32)
             .bind(body.get("allowPiiSharing").and_then(|v| v.as_bool()).unwrap_or(false))
             .bind(body.get("isApproved").and_then(|v| v.as_bool()).unwrap_or(true))
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
         }
         _ => return Err(AppError::BadRequest("Unknown assurance kind.".to_string())),
     }
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: format!("ASSURANCE_{kind}_CREATED"),
+            entity_type: format!("ASSURANCE_{kind}"),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(json!({ "kind": kind })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok((StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response())
 }
@@ -402,12 +419,14 @@ pub async fn patch_assurance(
     let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
 
     if kind == "EXCEPTION" {
-        let existing: Option<(Option<String>,)> =
-            sqlx::query_as(r#"SELECT "assetId" FROM "PolicyException" WHERE id = $1"#)
-                .bind(id)
-                .fetch_optional(&state.pool)
-                .await?;
-        let Some((opt_asset_id,)) = existing else {
+        let mut tx = state.pool.begin().await?;
+        let existing: Option<(Option<String>, String)> = sqlx::query_as(
+            r#"SELECT "assetId", status::text FROM "PolicyException" WHERE id = $1 FOR UPDATE"#,
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((opt_asset_id, prev_status)) = existing else {
             return Err(AppError::NotFound(
                 "Policy exception not found.".to_string(),
             ));
@@ -429,8 +448,23 @@ pub async fn patch_assurance(
         sqlx::query(r#"UPDATE "PolicyException" SET status = $1::"ExceptionStatus", "updatedAt" = NOW() WHERE id = $2"#)
             .bind(st.as_str())
             .bind(id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
+
+        append_audit_in_tx(
+            &mut tx,
+            AuditInput {
+                actor_id: Some(session.id),
+                actor_email: session.email,
+                action: "ASSURANCE_EXCEPTION_UPDATED".to_string(),
+                entity_type: "ASSURANCE_EXCEPTION".to_string(),
+                entity_id: id.to_string(),
+                before_state: Some(json!({ "status": prev_status })),
+                after_state: Some(json!({ "status": st.as_str() })),
+            },
+        )
+        .await?;
+        tx.commit().await?;
     }
 
     Ok(Json(json!({ "ok": true })).into_response())
@@ -469,10 +503,11 @@ pub async fn delete_assurance(
         return Err(AppError::BadRequest("Invalid assurance kind.".to_string()));
     };
 
-    let select_sql = format!(r#"SELECT "{asset_col}" FROM "{tbl}" WHERE id = $1"#);
+    let mut tx = state.pool.begin().await?;
+    let select_sql = format!(r#"SELECT "{asset_col}" FROM "{tbl}" WHERE id = $1 FOR UPDATE"#);
     let existing: Option<(Option<String>,)> = sqlx::query_as(&select_sql)
         .bind(&q.id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(&mut *tx)
         .await?;
     let Some((opt_asset_id,)) = existing else {
         return Err(AppError::NotFound(
@@ -489,7 +524,22 @@ pub async fn delete_assurance(
     }
 
     let sql = format!(r#"DELETE FROM "{tbl}" WHERE id = $1"#);
-    sqlx::query(&sql).bind(&q.id).execute(&state.pool).await?;
+    sqlx::query(&sql).bind(&q.id).execute(&mut *tx).await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: format!("ASSURANCE_{}_DELETED", q.kind),
+            entity_type: format!("ASSURANCE_{}", q.kind),
+            entity_id: q.id,
+            before_state: Some(json!({ "kind": q.kind, "assetId": opt_asset_id })),
+            after_state: None,
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }

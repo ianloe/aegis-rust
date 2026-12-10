@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    audit::{AuditInput, write_audit_log},
+    audit::{AuditInput, append_audit_in_tx},
     auth::{
         session::{SESSION_COOKIE_NAME, require_api_session},
         telemetry_key::authenticate_telemetry_or_session,
@@ -316,6 +316,8 @@ pub async fn create_asset(
         }
     });
 
+    let asset_name = body.name.trim().to_string();
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"
         INSERT INTO "AIAsset"
@@ -330,7 +332,7 @@ pub async fn create_asset(
     )
     .bind(&id)
     .bind(&asset_code)
-    .bind(body.name.trim())
+    .bind(&asset_name)
     .bind(body.description.unwrap_or_default().trim())
     .bind(asset_type.as_str())
     .bind(&bu_id)
@@ -347,11 +349,11 @@ pub async fn create_asset(
     .bind(is_agent)
     .bind(body.quarterly_budget_amount)
     .bind(budget_currency.as_str())
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
 
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
@@ -359,10 +361,11 @@ pub async fn create_asset(
             entity_type: "AI_ASSET".to_string(),
             entity_id: id.clone(),
             before_state: None,
-            after_state: Some(json!({ "assetCode": asset_code, "name": body.name })),
+            after_state: Some(json!({ "assetCode": asset_code, "name": asset_name })),
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
 
     Ok((
         axum::http::StatusCode::CREATED,
@@ -492,70 +495,90 @@ pub async fn update_asset(
     ensure_asset_write(&session, &scope)?;
     let asset_id = scope.id;
 
-    if let Some(name) = body.name {
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String, String, String)> = sqlx::query_as(
+        r#"SELECT name, "lifecycleStage"::text, "autonomyLevel"::text FROM "AIAsset" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&asset_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((prev_name, prev_stage, prev_aut)) = before else {
+        return Err(AppError::NotFound("AI asset not found.".to_string()));
+    };
+
+    if let Some(ref name) = body.name {
         sqlx::query(r#"UPDATE "AIAsset" SET name = $1, "updatedAt" = NOW() WHERE id = $2"#)
             .bind(name.trim())
             .bind(&asset_id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
     }
-    if let Some(desc) = body.description {
+    if let Some(ref desc) = body.description {
         sqlx::query(r#"UPDATE "AIAsset" SET description = $1, "updatedAt" = NOW() WHERE id = $2"#)
             .bind(desc.trim())
             .bind(&asset_id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
     }
-    if let Some(stage) = body
+    let next_stage = body
         .lifecycle_stage
         .as_deref()
-        .and_then(LifecycleStage::from_str_opt)
-    {
+        .and_then(LifecycleStage::from_str_opt);
+    if let Some(stage) = next_stage {
         sqlx::query(r#"UPDATE "AIAsset" SET "lifecycleStage" = $1::"LifecycleStage", "updatedAt" = NOW() WHERE id = $2"#)
             .bind(stage.as_str())
             .bind(&asset_id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
     }
-    if let Some(aut) = body
+    let next_aut = body
         .autonomy_level
         .as_deref()
-        .and_then(AutonomyLevel::from_str_opt)
-    {
+        .and_then(AutonomyLevel::from_str_opt);
+    if let Some(aut) = next_aut {
         sqlx::query(r#"UPDATE "AIAsset" SET "autonomyLevel" = $1::"AutonomyLevel", "updatedAt" = NOW() WHERE id = $2"#)
             .bind(aut.as_str())
             .bind(&asset_id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
     }
-    if let Some(esc) = body.escalation_path {
+    if let Some(ref esc) = body.escalation_path {
         sqlx::query(r#"UPDATE "AIAsset" SET "escalationPath" = $1, "rolesLastReviewedAt" = NOW(), "updatedAt" = NOW() WHERE id = $2"#)
             .bind(esc.trim())
             .bind(&asset_id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
     }
     if let Some(budget) = body.quarterly_budget_amount {
         sqlx::query(r#"UPDATE "AIAsset" SET "quarterlyBudgetAmount" = $1, "updatedAt" = NOW() WHERE id = $2"#)
             .bind(budget)
             .bind(&asset_id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
     }
 
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
             action: "ASSET_UPDATED".to_string(),
             entity_type: "AI_ASSET".to_string(),
             entity_id: asset_id.clone(),
-            before_state: None,
-            after_state: Some(json!({ "id": asset_id })),
+            before_state: Some(json!({
+                "name": prev_name,
+                "lifecycleStage": prev_stage,
+                "autonomyLevel": prev_aut,
+            })),
+            after_state: Some(json!({
+                "name": body.name.as_deref().map(str::trim).unwrap_or(&prev_name),
+                "lifecycleStage": next_stage.map(|s| s.as_str()).unwrap_or(&prev_stage),
+                "autonomyLevel": next_aut.map(|a| a.as_str()).unwrap_or(&prev_aut),
+            })),
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true, "id": asset_id })).into_response())
 }
@@ -574,24 +597,35 @@ pub async fn delete_asset(
     )
     .await?;
 
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String, String)> =
+        sqlx::query_as(r#"SELECT "assetCode", name FROM "AIAsset" WHERE id = $1 FOR UPDATE"#)
+            .bind(&id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((asset_code, name)) = before else {
+        return Err(AppError::NotFound("AI asset not found.".to_string()));
+    };
+
     sqlx::query(r#"DELETE FROM "AIAsset" WHERE id = $1"#)
         .bind(&id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
 
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
             action: "ASSET_DELETED".to_string(),
             entity_type: "AI_ASSET".to_string(),
             entity_id: id.clone(),
-            before_state: None,
+            before_state: Some(json!({ "assetCode": asset_code, "name": name })),
             after_state: None,
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -700,6 +734,7 @@ pub async fn patch_asset_gate(
         ));
     }
 
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"
         UPDATE "AIAsset"
@@ -712,11 +747,11 @@ pub async fn patch_asset_gate(
     .bind(next_gate.as_str())
     .bind(&body.runtime_gate_reason)
     .bind(&scope.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
 
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
@@ -729,7 +764,8 @@ pub async fn patch_asset_gate(
             ),
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true, "runtimeGateStatus": next_gate.as_str() })).into_response())
 }
@@ -862,6 +898,7 @@ pub async fn import_assets_csv(
         .map(|r| r.0)
         .ok_or_else(|| AppError::BadRequest("No business unit exists.".to_string()))?;
 
+    let mut tx = state.pool.begin().await?;
     for row in parsed.rows {
         let Some(name) = row.get("name").filter(|s| !s.is_empty()) else {
             continue;
@@ -909,14 +946,14 @@ pub async fn import_assets_csv(
         .bind(stage.as_str())
         .bind(autonomy.as_str())
         .bind(is_agent)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
 
         imported += 1;
     }
 
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
@@ -927,7 +964,8 @@ pub async fn import_assets_csv(
             after_state: Some(json!({ "imported": imported })),
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true, "imported": imported })).into_response())
 }

@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    audit::{AuditInput, write_audit_log},
+    audit::{AuditInput, append_audit_in_tx},
     auth::session::{SESSION_COOKIE_NAME, require_api_session},
     error::{AppError, AppResult},
     governance::frame_scoring::{FrameScoreInput, compute_frame_summary},
@@ -277,10 +277,8 @@ pub async fn create_frame_assessment(
         .execute(&mut *tx)
         .await?;
     }
-    tx.commit().await?;
-
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
@@ -293,7 +291,8 @@ pub async fn create_frame_assessment(
             ),
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
 
     Ok((
         StatusCode::CREATED,
@@ -429,10 +428,11 @@ pub async fn create_authority_rule(
     let dt = AuthorityDecisionType::from_str_opt(&body.decision_type)
         .ok_or_else(|| AppError::BadRequest("Invalid decisionType.".to_string()))?;
 
+    let mut tx = state.pool.begin().await?;
     let max_ver: (Option<i32>,) =
         sqlx::query_as(r#"SELECT MAX(version) FROM "AuthorityRule" WHERE "assetId" = $1"#)
             .bind(&body.asset_id)
-            .fetch_one(&state.pool)
+            .fetch_one(&mut *tx)
             .await?;
 
     let version = max_ver.0.unwrap_or(0) + 1;
@@ -452,11 +452,11 @@ pub async fn create_authority_rule(
     .bind(body.scope_description.trim())
     .bind(&body.conditions)
     .bind(&session.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
 
-    let _ = write_audit_log(
-        &state.pool,
+    append_audit_in_tx(
+        &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
@@ -467,7 +467,8 @@ pub async fn create_authority_rule(
             after_state: Some(json!({ "assetId": body.asset_id, "decisionType": dt.as_str(), "version": version })),
         },
     )
-    .await;
+    .await?;
+    tx.commit().await?;
 
     Ok((
         StatusCode::CREATED,
