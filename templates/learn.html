@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Online Training Portal | Aegis{% endblock %}
+{% block page_title %}Online Training Portal{% endblock %}
+{% block content %}
+<div
+  id="trainingPortalRoot"
+  data-user-name="{{ user_name }}"
+  data-user-role="{{ user_role }}"
+  data-trainer-eligible="{% if is_trainer_eligible %}true{% else %}false{% endif %}"
+  class="space-y-6"
+>
+  <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+    <div class="space-y-1.5">
+      <div class="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
+        <span>Welcome, {{ user_name }}</span>
+        <span class="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700">{{ user_role }}</span>
+      </div>
+      <div id="learnProgressText" class="text-xs text-slate-500">
+        Completed 0 of 6 hands-on labs (0%)
+      </div>
+      <div class="h-2 w-64 max-w-full overflow-hidden rounded-full bg-slate-200">
+        <div id="learnProgressBar" class="h-full bg-sky-700 transition-all w-0"></div>
+      </div>
+    </div>
+
+    <div id="learnFilterBar" class="flex flex-wrap items-center gap-2"></div>
+  </div>
+
+  <div id="trainerGuidePanel" class="hidden rounded-lg border border-sky-300 bg-white p-5 shadow-sm space-y-4">
+    <div>
+      <h2 class="text-base font-semibold text-slate-900">Facilitator &amp; Trainer Guide</h2>
+      <p class="text-xs text-slate-500">
+        Pre-session checklist, 3-hour workshop agenda, and live troubleshooting cues.
+      </p>
+    </div>
+    <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 text-xs">
+      <div class="space-y-2">
+        <div class="font-semibold text-slate-800">Recommended 3-Hour Workshop Agenda</div>
+        <ul class="list-disc pl-5 space-y-1 text-slate-600">
+          <li><strong>00:00 - 00:25</strong>: FRAME &amp; AAEF Framework Overview (<code>/about</code>)</li>
+          <li><strong>00:25 - 00:55</strong>: Executive Oversight, AI Briefings &amp; Board Packs (Lab 01)</li>
+          <li><strong>00:55 - 01:35</strong>: Asset Onboarding, FRAME &amp; AAEF Appraisals (Lab 02)</li>
+          <li><strong>01:50 - 02:20</strong>: Risk Heatmap, Crosswalks &amp; Shadow AI (Lab 03 &amp; Lab 04)</li>
+          <li><strong>02:20 - 02:50</strong>: Kill-Switch, AI-BOM, MCP/A2A &amp; BYO-AI (Lab 05 &amp; Lab 06)</li>
+          <li><strong>02:50 - 03:00</strong>: Knowledge Check Quiz &amp; AUP Attestation</li>
+        </ul>
+      </div>
+      <div class="space-y-2">
+        <div class="font-semibold text-slate-800">Pre-Class Environment &amp; Troubleshooting</div>
+        <ul class="list-disc pl-5 space-y-1 text-slate-600">
+          <li>Verify <code>/api/health</code> returns <code>database: connected</code> and demo data is seeded.</li>
+          <li>Pre-configure a test LLM key in <code>/admin</code> (AI Insights) and test Slack/Telegram webhook.</li>
+          <li><strong>401 on telemetry</strong>: Generate a fresh scoped <code>aegis_...</code> token in <code>/integrations</code>.</li>
+          <li><strong>404 on telemetry</strong>: Verify exact <code>assetCode</code> (e.g. <code>AI-001</code>) is in the token scope.</li>
+          <li><strong>400 on AI Insights</strong>: Enable the provider and save in <code>/admin</code>.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div id="learnLabsGrid" class="grid grid-cols-1 gap-4 lg:grid-cols-2"></div>
+
+  <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm space-y-5">
+    <div>
+      <h2 class="text-base font-semibold text-slate-900">Knowledge Check Quiz</h2>
+      <p class="text-xs text-slate-500">
+        Verify your understanding of Aegis governance workflows, telemetry enforcement, and BYO-AI configuration.
+      </p>
+    </div>
+    <div id="learnQuizBody" class="space-y-5 text-xs"></div>
+    <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+      <div class="flex gap-2">
+        <button
+          id="quizSubmitBtn"
+          type="button"
+          class="rounded-md bg-sky-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-800"
+        >
+          Check Answers
+        </button>
+        <button
+          id="quizResetBtn"
+          type="button"
+          class="hidden rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          Reset Quiz
+        </button>
+      </div>
+      <span id="quizScoreBadge" class="hidden rounded px-2.5 py-1 text-xs font-semibold"></span>
+    </div>
+  </div>
+</div>
+
+<script src="/static/js/learn.js"></script>
+{% endblock %}

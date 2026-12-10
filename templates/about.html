@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}About &amp; Governance Frameworks | Aegis{% endblock %}
+{% block page_title %}About &amp; Governance Frameworks{% endblock %}
+{% block content %}
+<div class="max-w-4xl space-y-6">
+  <p class="text-sm text-slate-600">
+    Methodology, licensing attribution, and configuration governance.
+  </p>
+
+  <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+    <div>
+      <h2 class="text-base font-semibold text-slate-900">Framework Attribution</h2>
+      <p class="text-xs text-slate-500">Intellectual property and licensing notice</p>
+    </div>
+    <p class="text-sm text-slate-900">
+      <strong>FRAME and AAEF by Ian Loe, Tactics Solutions, licensed CC BY-NC 4.0.</strong>
+    </p>
+    <p class="text-xs text-slate-600 leading-relaxed">
+      Aegis (AI Governance Platform) operationalises FRAME as the enterprise governance envelope and AAEF as the
+      agent-level evaluation discipline inside that envelope. Every metric, score, profile assignment, and return
+      figure is designed to remain traceable to its underlying source evidence.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-semibold text-slate-900">FRAME</h3>
+          <p class="text-xs text-slate-500">Five enterprise deployment dimensions</p>
+        </div>
+        <span class="rounded bg-sky-50 border border-sky-200 px-2 py-0.5 text-[11px] font-medium text-sky-800">
+          Governance Envelope
+        </span>
+      </div>
+      <div class="text-xs text-slate-600 space-y-2 leading-relaxed">
+        <p><strong class="text-slate-800">Focus:</strong> Domain, operational scope, and intended business outcome.</p>
+        <p><strong class="text-slate-800">Roles:</strong> Named accountable owner, human oversight, and escalation path.</p>
+        <p><strong class="text-slate-800">Authority:</strong> Decision rights split into autonomous, human-confirmed, and out of scope.</p>
+        <p><strong class="text-slate-800">Metrics:</strong> Activity metrics (usage, volume) separated from outcome metrics (business result).</p>
+        <p><strong class="text-slate-800">Evaluation:</strong> Ongoing review of performance, objective alignment, governance compliance, and adoption.</p>
+      </div>
+    </div>
+
+    <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-semibold text-slate-900">AAEF</h3>
+          <p class="text-xs text-slate-500">AI Agent Evaluation Framework (30-day, 90-day, ongoing)</p>
+        </div>
+        <span class="rounded bg-slate-100 border border-slate-300 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+          Agent Evaluation
+        </span>
+      </div>
+      <div class="text-xs text-slate-600 space-y-2 leading-relaxed">
+        <p><strong class="text-slate-800">Dimensions:</strong> Task Competence, Judgement Quality, Boundary Adherence (binary), Collaboration Effectiveness, and Improvement Trajectory (improving, stable, degrading).</p>
+        <p><strong class="text-slate-800">Performance Profiles:</strong> Operational, Developing, Restricted, Under Review.</p>
+        <p><strong class="text-slate-800">Consequences:</strong> Maps transparently from standard oversight to enhanced oversight, restricted autonomy, or suspension of autonomous operation.</p>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

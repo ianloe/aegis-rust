@@ -278,42 +278,6 @@ pub async fn asset_detail_page(
     })
 }
 
-#[derive(Template)]
-#[template(path = "module.html")]
-struct ModuleTemplate {
-    active_nav: &'static str,
-    user_name: String,
-    user_role: String,
-    heading: &'static str,
-    subtitle: &'static str,
-    api_endpoint: &'static str,
-    static_html: &'static str,
-}
-
-async fn render_module(
-    state: &AppState,
-    jar: &CookieJar,
-    active_nav: &'static str,
-    heading: &'static str,
-    subtitle: &'static str,
-    api_endpoint: &'static str,
-    static_html: &'static str,
-) -> Response {
-    let user = match require_page_user(state, jar).await {
-        Ok(u) => u,
-        Err(redir) => return redir,
-    };
-    render_html(ModuleTemplate {
-        active_nav,
-        user_name: user.name,
-        user_role: user.role.as_str().to_string(),
-        heading,
-        subtitle,
-        api_endpoint,
-        static_html,
-    })
-}
-
 macro_rules! page_template {
     ($struct_name:ident, $path:literal, $fn_name:ident, $nav:literal) => {
         #[derive(Template)]
@@ -373,12 +337,31 @@ page_template!(AuditTemplate, "audit.html", audit_page, "audit");
 page_template!(AdminTemplate, "admin.html", admin_page, "admin");
 page_template!(SecurityTemplate, "security.html", security_page, "security");
 
-pub async fn manual_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "manual", "Aegis User Manual", "Operational guide for FRAME assessments, AAEF appraisals, risk appetite, and runtime telemetry.", "", "<div class='prose max-w-none'><h3 class='font-semibold mb-2'>Quick Reference</h3><ul class='list-disc pl-5 space-y-1'><li><strong>FRAME</strong>: Focus, Roles, Authority, Metrics, Evaluation (0-4 maturity).</li><li><strong>AAEF</strong>: Task Competence, Judgement Quality, Boundary Adherence (binary), Collaboration, Improvement Trajectory.</li><li><strong>Telemetry Ingestion</strong>: <code>POST /api/telemetry/ingest</code>, <code>POST /api/telemetry/pydantic</code>, <code>POST /api/telemetry/mcp-a2a</code>.</li><li><strong>Runtime Gate</strong>: <code>GET /api/assets/:id/gate</code> returns <code>ALLOW</code>, <code>RESTRICTED</code>, or <code>SUSPENDED</code>.</li></ul></div>").await
+page_template!(ManualTemplate, "manual.html", manual_page, "manual");
+page_template!(AboutTemplate, "about.html", about_page, "about");
+
+#[derive(Template)]
+#[template(path = "learn.html")]
+struct LearnTemplate {
+    active_nav: &'static str,
+    user_name: String,
+    user_role: String,
+    is_trainer_eligible: bool,
 }
+
 pub async fn learn_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "learn", "Online Training Portal", "Role-based governance labs for Asset Owners, Assessors, Governance Office, and Executives.", "", "<div class='space-y-3'><p>Complete role-based labs covering FRAME Maturity Scoring, AAEF Agent Appraisals, Stage-Gate Readiness, and MCP/A2A Trust Graph Governance.</p></div>").await
-}
-pub async fn about_page(State(s): State<AppState>, jar: CookieJar) -> Response {
-    render_module(&s, &jar, "about", "About Aegis, FRAME & AAEF", "Enterprise AI Governance Platform rewritten in Rust (Axum + SQLx + Askama + HTMX).", "", "<div class='space-y-2'><p><strong>FRAME and AAEF by Ian Loe, Tactics Solutions, licensed under Creative Commons BY-NC 4.0.</strong></p><p>Rewritten in Rust for high-throughput, memory-safe enterprise governance and runtime telemetry enforcement.</p></div>").await
+    let user = match require_page_user(&s, &jar).await {
+        Ok(u) => u,
+        Err(redir) => return redir,
+    };
+    let is_trainer_eligible = matches!(
+        user.role.as_str(),
+        "ADMIN" | "GOVERNANCE_OFFICE" | "ASSESSOR"
+    );
+    render_html(LearnTemplate {
+        active_nav: "learn",
+        user_name: user.name,
+        user_role: user.role.as_str().to_string(),
+        is_trainer_eligible,
+    })
 }

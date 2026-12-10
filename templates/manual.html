@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}User Manual | Aegis{% endblock %}
+{% block page_title %}Aegis User Manual{% endblock %}
+{% block content %}
+<div class="space-y-6">
+  <div class="flex flex-wrap items-center justify-between gap-3 print:hidden">
+    <input
+      id="manualSearchInput"
+      type="search"
+      aria-label="Search user manual"
+      placeholder="Search manual topics (e.g. stage-gate, AAEF, telemetry, ROI, backup)..."
+      class="w-full max-w-md rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+    />
+    <button
+      id="manualPrintBtn"
+      type="button"
+      class="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+    >
+      <span>Print / Save Manual as PDF</span>
+    </button>
+  </div>
+
+  <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm print:hidden">
+    <h2 class="text-sm font-semibold text-slate-900 mb-3">Quick Contents</h2>
+    <div id="manualToc" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs"></div>
+  </div>
+
+  <div id="manualSections" class="space-y-4"></div>
+</div>
+
+<script src="/static/js/manual.js"></script>
+{% endblock %}
