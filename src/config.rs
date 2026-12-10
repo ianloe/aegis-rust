@@ -44,9 +44,13 @@ impl AppConfig {
             .unwrap_or(false);
         let is_production = !dev_mode;
 
-        let database_url = env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://aegisx:aegisx@localhost:5432/aegisx_governance".to_string()
-        });
+        let database_url = match env::var("DATABASE_URL") {
+            Ok(url) if !url.trim().is_empty() => url,
+            _ if is_production => {
+                anyhow::bail!("DATABASE_URL must be configured outside AEGIS_DEV_MODE=true.");
+            }
+            _ => "postgresql://aegisx:aegisx@localhost:5432/aegisx_governance".to_string(),
+        };
 
         let bind_addr = env::var("BIND_ADDR").unwrap_or_else(|_| {
             let port = env::var("PORT").unwrap_or_else(|_| "3000".to_string());
