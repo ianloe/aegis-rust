@@ -4,7 +4,10 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use axum_extra::extract::CookieJar;
+use axum_extra::extract::{
+    CookieJar,
+    cookie::{Cookie, SameSite},
+};
 use chrono::{Duration, Utc};
 use rand::RngCore;
 use serde::Deserialize;
@@ -20,10 +23,12 @@ use crate::{
         password_policy::validate_new_password,
         rate_limit::resolve_client_ip,
         session::{
-            SessionUser, build_clear_session_cookie_for, create_session_cookie,
-            extract_session_token, require_api_session, resolve_session_from_token,
-            revoke_session_by_token,
+            SESSION_MAX_AGE_SECONDS, SessionUser, build_clear_session_cookie_for,
+            create_session_cookie, encode_session_with_sid, extract_session_token,
+            require_api_session, resolve_session_from_token, revoke_session_by_token,
+            session_cookie_name,
         },
+        step_up::{StepUpBody, require_step_up},
     },
     error::{AppError, AppResult},
     governance::alerts::{DispatchAlertInput, dispatch_alert},
@@ -209,6 +214,7 @@ pub async fn login(
                 business_unit_id: bu_id,
                 session_version: sess_ver,
                 must_change_password: false,
+                sid: String::new(),
             };
 
             let ua = headers
@@ -426,6 +432,7 @@ pub async fn login(
                 business_unit_id: bu_id,
                 session_version: sess_ver,
                 must_change_password: false,
+                sid: String::new(),
             };
 
             let ua = headers
@@ -1013,7 +1020,11 @@ pub struct PasskeyAuthVerifyBody {
     pub credential: webauthn_rs::prelude::PublicKeyCredential,
 }
 
-pub async fn passkey_options(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+pub async fn passkey_options(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    body: Option<Json<StepUpBody>>,
+) -> AppResult<Response> {
     let token = extract_session_token(&jar);
     let session = require_api_session(&state.pool, &state.config, token, None).await?;
 
@@ -1032,12 +1043,28 @@ pub async fn passkey_options(State(state): State<AppState>, jar: CookieJar) -> A
         });
     }
 
+    require_step_up(
+        &state.pool,
+        &state.config,
+        &state.rate_limiter,
+        &session,
+        body.as_ref().and_then(|b| b.current_password.as_deref()),
+        body.as_ref().and_then(|b| b.code.as_deref()),
+    )
+    .await?;
+
     let webauthn = build_webauthn(&state.config)?;
     let existing_rows: Vec<(Option<serde_json::Value>,)> =
         sqlx::query_as(r#"SELECT "passkeyJson" FROM "WebAuthnCredential" WHERE "userId" = $1"#)
             .bind(&session.id)
             .fetch_all(&state.pool)
             .await?;
+
+    if existing_rows.len() >= 10 {
+        return Err(AppError::BadRequest(
+            "Maximum of 10 passkeys per account reached.".to_string(),
+        ));
+    }
 
     let exclude_credentials: Vec<webauthn_rs::prelude::CredentialID> = existing_rows
         .into_iter()
@@ -1066,13 +1093,14 @@ pub async fn passkey_options(State(state): State<AppState>, jar: CookieJar) -> A
 
     sqlx::query(
         r#"
-        INSERT INTO "AuthChallenge" (id, challenge, "userId", type, "stateJson", "expiresAt", "createdAt")
-        VALUES ($1, $2, $3, 'WEBAUTHN_REG', $4, $5, NOW())
+        INSERT INTO "AuthChallenge" (id, challenge, "userId", "sessionId", type, "stateJson", "expiresAt", "createdAt")
+        VALUES ($1, $2, $3, $4, 'WEBAUTHN_REG', $5, $6, NOW())
         "#,
     )
     .bind(uuid::Uuid::new_v4().to_string())
     .bind(&challenge_token)
     .bind(&session.id)
+    .bind(&session.sid)
     .bind(&state_json)
     .bind(Utc::now() + Duration::minutes(5))
     .execute(&state.pool)
@@ -1083,6 +1111,99 @@ pub async fn passkey_options(State(state): State<AppState>, jar: CookieJar) -> A
         "publicKey": ccr.public_key,
     }))
     .into_response())
+}
+
+pub async fn complete_passkey_registration(
+    pool: &sqlx::PgPool,
+    cfg: &crate::config::AppConfig,
+    session: &SessionUser,
+    cred_id_b64: &str,
+    passkey_json: serde_json::Value,
+    device_name: String,
+) -> AppResult<(String, Cookie<'static>)> {
+    let mut tx = pool.begin().await?;
+
+    let count: (i64,) =
+        sqlx::query_as(r#"SELECT COUNT(*) FROM "WebAuthnCredential" WHERE "userId" = $1"#)
+            .bind(&session.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if count.0 >= 10 {
+        return Err(AppError::BadRequest(
+            "Maximum of 10 passkeys per account reached.".to_string(),
+        ));
+    }
+
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        r#"
+        INSERT INTO "WebAuthnCredential"
+          (id, "userId", "credentialId", "publicKeySpki", "passkeyJson", "deviceName", "createdAt")
+        VALUES ($1, $2, $3, 'WEBAUTHN_JSON', $4, $5, NOW())
+        "#,
+    )
+    .bind(&id)
+    .bind(&session.id)
+    .bind(cred_id_b64)
+    .bind(&passkey_json)
+    .bind(&device_name)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        UPDATE "Session"
+        SET "revokedAt" = NOW()
+        WHERE "userId" = $1 AND id <> $2 AND "revokedAt" IS NULL
+        "#,
+    )
+    .bind(&session.id)
+    .bind(&session.sid)
+    .execute(&mut *tx)
+    .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id.clone()),
+            actor_email: session.email.clone(),
+            action: "PASSKEY_REGISTERED".to_string(),
+            entity_type: "WEBAUTHN_CREDENTIAL".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(json!({ "deviceName": device_name })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+
+    let _ = dispatch_alert(
+        pool,
+        cfg,
+        DispatchAlertInput {
+            event_type: "PASSKEY_REGISTERED".to_string(),
+            title: format!("Passkey registered for {}", session.email),
+            message: format!(
+                "User {} registered passkey \"{}\" and other active sessions were revoked.",
+                session.email, device_name
+            ),
+            severity: "MEDIUM".to_string(),
+            entity_type: Some("WEBAUTHN_CREDENTIAL".to_string()),
+            entity_id: Some(id.clone()),
+        },
+    )
+    .await;
+
+    let token = encode_session_with_sid(cfg, session, &session.sid);
+    let cookie = Cookie::build((session_cookie_name(cfg), token))
+        .http_only(true)
+        .same_site(SameSite::Strict)
+        .secure(cfg.is_production && !cfg.allow_insecure_http)
+        .path("/")
+        .max_age(time::Duration::seconds(SESSION_MAX_AGE_SECONDS))
+        .build();
+
+    Ok((id, cookie))
 }
 
 pub async fn passkey_verify(
@@ -1108,17 +1229,23 @@ pub async fn passkey_verify(
         });
     }
 
-    let mut tx = state.pool.begin().await?;
+    if session.sid.is_empty() {
+        return Err(AppError::Unauthorized(
+            "Active session identifier is required.".to_string(),
+        ));
+    }
+
     let consumed: Option<(Option<serde_json::Value>,)> = sqlx::query_as(
         r#"
         DELETE FROM "AuthChallenge"
-        WHERE challenge = $1 AND "userId" = $2 AND type = 'WEBAUTHN_REG' AND "expiresAt" > NOW()
+        WHERE challenge = $1 AND "userId" = $2 AND "sessionId" = $3 AND type = 'WEBAUTHN_REG' AND "expiresAt" > NOW()
         RETURNING "stateJson"
         "#,
     )
     .bind(body.challenge_token.trim())
     .bind(&session.id)
-    .fetch_optional(&mut *tx)
+    .bind(&session.sid)
+    .fetch_optional(&state.pool)
     .await?;
 
     let Some((Some(state_json),)) = consumed else {
@@ -1151,39 +1278,19 @@ pub async fn passkey_verify(
         .map(|s| s.chars().take(64).collect::<String>())
         .unwrap_or_else(|| "Passkey".to_string());
 
-    let id = uuid::Uuid::new_v4().to_string();
-    sqlx::query(
-        r#"
-        INSERT INTO "WebAuthnCredential"
-          (id, "userId", "credentialId", "publicKeySpki", "passkeyJson", "deviceName", "createdAt")
-        VALUES ($1, $2, $3, 'WEBAUTHN_JSON', $4, $5, NOW())
-        "#,
-    )
-    .bind(&id)
-    .bind(&session.id)
-    .bind(&cred_id_b64)
-    .bind(&passkey_json)
-    .bind(&device_name)
-    .execute(&mut *tx)
-    .await?;
-
-    append_audit_in_tx(
-        &mut tx,
-        AuditInput {
-            actor_id: Some(session.id),
-            actor_email: session.email,
-            action: "PASSKEY_REGISTERED".to_string(),
-            entity_type: "WEBAUTHN_CREDENTIAL".to_string(),
-            entity_id: id.clone(),
-            before_state: None,
-            after_state: Some(json!({ "deviceName": device_name })),
-        },
+    let (id, cookie) = complete_passkey_registration(
+        &state.pool,
+        &state.config,
+        &session,
+        &cred_id_b64,
+        passkey_json,
+        device_name.clone(),
     )
     .await?;
-    tx.commit().await?;
 
     Ok((
         StatusCode::CREATED,
+        jar.add(cookie),
         Json(json!({ "ok": true, "id": id, "deviceName": device_name })),
     )
         .into_response())
@@ -1193,9 +1300,20 @@ pub async fn delete_passkey(
     State(state): State<AppState>,
     jar: CookieJar,
     Query(q): Query<DeletePasskeyQuery>,
+    body: Option<Json<StepUpBody>>,
 ) -> AppResult<Response> {
     let token = extract_session_token(&jar);
     let session = require_api_session(&state.pool, &state.config, token, None).await?;
+
+    require_step_up(
+        &state.pool,
+        &state.config,
+        &state.rate_limiter,
+        &session,
+        body.as_ref().and_then(|b| b.current_password.as_deref()),
+        body.as_ref().and_then(|b| b.code.as_deref()),
+    )
+    .await?;
 
     let mut tx = state.pool.begin().await?;
     let before: Option<(String,)> = sqlx::query_as(
@@ -1219,17 +1337,34 @@ pub async fn delete_passkey(
     append_audit_in_tx(
         &mut tx,
         AuditInput {
-            actor_id: Some(session.id),
-            actor_email: session.email,
+            actor_id: Some(session.id.clone()),
+            actor_email: session.email.clone(),
             action: "PASSKEY_DELETED".to_string(),
             entity_type: "WEBAUTHN_CREDENTIAL".to_string(),
-            entity_id: q.id,
+            entity_id: q.id.clone(),
             before_state: Some(json!({ "deviceName": device_name })),
             after_state: None,
         },
     )
     .await?;
     tx.commit().await?;
+
+    let _ = dispatch_alert(
+        &state.pool,
+        &state.config,
+        DispatchAlertInput {
+            event_type: "PASSKEY_DELETED".to_string(),
+            title: format!("Passkey deleted for {}", session.email),
+            message: format!(
+                "User {} deleted passkey \"{}\".",
+                session.email, device_name
+            ),
+            severity: "MEDIUM".to_string(),
+            entity_type: Some("WEBAUTHN_CREDENTIAL".to_string()),
+            entity_id: Some(q.id),
+        },
+    )
+    .await;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -1460,6 +1595,7 @@ pub async fn passkey_login_verify(
         business_unit_id: bu_id,
         session_version: sess_ver,
         must_change_password,
+        sid: String::new(),
     };
 
     let ua = headers

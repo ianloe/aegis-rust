@@ -44,6 +44,8 @@ pub struct SessionUser {
     pub session_version: i32,
     #[serde(default)]
     pub must_change_password: bool,
+    #[serde(default)]
+    pub sid: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -245,6 +247,7 @@ pub async fn resolve_session_from_token(
         business_unit_id,
         session_version,
         must_change_password,
+        sid: decoded.sid,
     })
 }
 

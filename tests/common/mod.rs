@@ -187,6 +187,7 @@ pub async fn create_test_user(
             business_unit_id: bu_id.map(ToString::to_string),
             session_version: actual.1,
             must_change_password: false,
+            sid: sid.clone(),
         },
         &sid,
     );

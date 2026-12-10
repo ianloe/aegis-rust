@@ -43,8 +43,13 @@ document.addEventListener('DOMContentLoaded', () => {
         ['Remove']
       );
       removeBtn.addEventListener('click', async () => {
+        const currentPassword = window.prompt('Enter your current password to remove this passkey:');
+        if (!currentPassword) return;
+        const code = window.prompt('Enter your 6-digit authenticator code (leave blank if MFA is not enabled):') || undefined;
         const res = await fetch(`/api/auth/passkey?id=${encodeURIComponent(pk.id)}`, {
           method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ currentPassword, code }),
         });
         const body = await res.json();
         if (res.ok) {
@@ -203,10 +208,13 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       try {
+        const currentPassword = window.prompt('Enter your current password to register a passkey:');
+        if (!currentPassword) return;
+        const code = window.prompt('Enter your 6-digit authenticator code (leave blank if MFA is not enabled):') || undefined;
         const optRes = await fetch('/api/auth/passkey/options', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({}),
+          body: JSON.stringify({ currentPassword, code }),
         });
         const optData = await optRes.json();
         if (!optRes.ok) {
