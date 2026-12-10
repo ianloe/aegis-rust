@@ -2,7 +2,7 @@ use axum::{
     Json,
     extract::{ConnectInfo, Query, State},
     http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Redirect, Response},
+    response::{IntoResponse, Response},
 };
 use axum_extra::extract::CookieJar;
 use chrono::{Duration, Utc};
@@ -960,57 +960,38 @@ pub async fn revoke_sessions(
     Ok(Json(json!({ "ok": true })).into_response())
 }
 
-pub async fn sso_initiate(State(state): State<AppState>) -> Response {
-    if !state.config.sso_enabled {
-        return Redirect::to("/login?error=sso_disabled").into_response();
-    }
-    let Some(ref issuer) = state.config.sso_issuer_url else {
-        return Redirect::to("/login?error=sso_misconfigured").into_response();
-    };
-    let Some(ref client_id) = state.config.sso_client_id else {
-        return Redirect::to("/login?error=sso_misconfigured").into_response();
-    };
-
-    let redirect_uri = format!(
-        "{}/api/auth/sso/callback",
-        state.config.app_origin.trim_end_matches('/')
-    );
-    let mut state_bytes = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut state_bytes);
-    let state_param = hex::encode(state_bytes);
-
-    let auth_url = format!(
-        "{}/authorize?response_type=code&client_id={}&redirect_uri={}&scope=openid%20profile%20email&state={}",
-        issuer.trim_end_matches('/'),
-        url::form_urlencoded::byte_serialize(client_id.as_bytes()).collect::<String>(),
-        url::form_urlencoded::byte_serialize(redirect_uri.as_bytes()).collect::<String>(),
-        state_param
-    );
-    Redirect::to(&auth_url).into_response()
+pub async fn sso_initiate(State(_state): State<AppState>) -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({ "error": "SSO is not implemented." })),
+    )
+        .into_response()
 }
 
-pub async fn sso_callback(State(state): State<AppState>) -> Response {
-    if !state.config.sso_enabled {
-        return Redirect::to("/login?error=sso_disabled").into_response();
-    }
-    Redirect::to("/login?error=sso_not_configured").into_response()
+pub async fn sso_callback(State(_state): State<AppState>) -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({ "error": "SSO is not implemented." })),
+    )
+        .into_response()
 }
 
 pub async fn passkey_options(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
-    let token = crate::auth::session::extract_session_token(&jar);
+    let token = extract_session_token(&jar);
     let _session = require_api_session(&state.pool, &state.config, token, None).await?;
-    let mut ch = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut ch);
-    let challenge = hex::encode(ch);
-    Ok(Json(json!({
-        "challenge": challenge,
-        "rpId": state.config.webauthn_rp_id,
-    }))
-    .into_response())
+    Ok((
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({ "error": "Passkeys are not implemented." })),
+    )
+        .into_response())
 }
 
 pub async fn passkey_verify(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
-    let token = crate::auth::session::extract_session_token(&jar);
+    let token = extract_session_token(&jar);
     let _session = require_api_session(&state.pool, &state.config, token, None).await?;
-    Ok(Json(json!({ "ok": true })).into_response())
+    Ok((
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({ "error": "Passkeys are not implemented." })),
+    )
+        .into_response())
 }
