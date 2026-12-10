@@ -1,0 +1,35 @@
+[advisories]
+version = 2
+db-path = "~/.cargo/advisory-db"
+vulnerability = "deny"
+unmaintained = "all"
+yanked = "deny"
+notice = "warn"
+ignore = [
+    # chrono 0.4 is tracked for migration to time in SECURITY_NOTES.md (RUSTSEC-2026-0543).
+    "RUSTSEC-2026-0543",
+]
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+    "CC-BY-NC-4.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+deny = [
+    { name = "libsqlite3-sys" },
+    { name = "rsa" },
+    { name = "basic-toml" },
+]
