@@ -112,7 +112,9 @@ async fn test_r2_h2_owner_cannot_self_approve_governance_controls() {
                 .header(header::COOKIE, &owner_cookie)
                 .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({ "lifecycleStage": "PRODUCTION" }).to_string()))
+                .body(Body::from(
+                    json!({ "lifecycleStage": "PRODUCTION" }).to_string(),
+                ))
                 .unwrap(),
         )
         .await
@@ -227,7 +229,10 @@ async fn test_r2_h2_owner_cannot_self_approve_governance_controls() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert!(!mcp_row.0, "Owner-created MCP policy must default to isApproved = false");
+    assert!(
+        !mcp_row.0,
+        "Owner-created MCP policy must default to isApproved = false"
+    );
 
     // Telemetry call against unapproved MCP policy is flagged BLOCKED.
     let res_proto = app
@@ -351,13 +356,12 @@ async fn test_r2_h2_owner_cannot_self_approve_governance_controls() {
         .await
         .unwrap();
     assert_eq!(res_gov_approve.status(), StatusCode::OK);
-    let exc_after: (String, Option<String>) = sqlx::query_as(
-        r#"SELECT status::text, "approvedBy" FROM "PolicyException" WHERE id = $1"#,
-    )
-    .bind(&exc_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let exc_after: (String, Option<String>) =
+        sqlx::query_as(r#"SELECT status::text, "approvedBy" FROM "PolicyException" WHERE id = $1"#)
+            .bind(&exc_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(exc_after.0, "ACTIVE");
     assert!(exc_after.1.is_some());
 }

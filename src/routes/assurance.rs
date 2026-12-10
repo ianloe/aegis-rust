@@ -219,8 +219,7 @@ pub async fn post_assurance(
             } else {
                 false
             };
-            let (approved_by_id, approved_at): (Option<&str>, Option<DateTime<Utc>>) = if approved
-            {
+            let (approved_by_id, approved_at): (Option<&str>, Option<DateTime<Utc>>) = if approved {
                 (Some(session.id.as_str()), Some(Utc::now()))
             } else {
                 (None, None)
@@ -381,8 +380,7 @@ pub async fn post_assurance(
             } else {
                 false
             };
-            let (approved_by_id, approved_at): (Option<&str>, Option<DateTime<Utc>>) = if approved
-            {
+            let (approved_by_id, approved_at): (Option<&str>, Option<DateTime<Utc>>) = if approved {
                 (Some(session.id.as_str()), Some(Utc::now()))
             } else {
                 (None, None)
@@ -426,8 +424,7 @@ pub async fn post_assurance(
             } else {
                 false
             };
-            let (approved_by_id, approved_at): (Option<&str>, Option<DateTime<Utc>>) = if approved
-            {
+            let (approved_by_id, approved_at): (Option<&str>, Option<DateTime<Utc>>) = if approved {
                 (Some(session.id.as_str()), Some(Utc::now()))
             } else {
                 (None, None)

@@ -226,6 +226,32 @@ pub struct CreateAssetBody {
     pub quarterly_budget_currency: Option<String>,
 }
 
+async fn generate_unique_asset_code(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> AppResult<String> {
+    for attempt in 0..10 {
+        let code = if attempt == 0 {
+            let num = (Utc::now().timestamp_millis() % 9000) + 1000;
+            format!("AI-{num}")
+        } else {
+            let raw = uuid::Uuid::new_v4().simple().to_string();
+            format!("AI-{}", raw[..6].to_uppercase())
+        };
+        let exists: (bool,) =
+            sqlx::query_as(r#"SELECT EXISTS(SELECT 1 FROM "AIAsset" WHERE "assetCode" = $1)"#)
+                .bind(&code)
+                .fetch_one(&mut **tx)
+                .await?;
+        if !exists.0 {
+            return Ok(code);
+        }
+    }
+    Ok(format!(
+        "AI-{}",
+        uuid::Uuid::new_v4().simple().to_string()[..8].to_uppercase()
+    ))
+}
+
 pub async fn create_asset(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -684,13 +710,13 @@ pub async fn update_asset(
         .map(str::trim)
         .filter(|r| !r.is_empty())
         .map(ToString::to_string);
-    if stage_changed || aut_changed {
-        if session.role != RoleCode::Admin || override_reason.is_none() {
-            return Err(AppError::Conflict(
-                "Lifecycle stage and autonomy level change only through an approved stage gate."
-                    .to_string(),
-            ));
-        }
+    if (stage_changed || aut_changed)
+        && (session.role != RoleCode::Admin || override_reason.is_none())
+    {
+        return Err(AppError::Conflict(
+            "Lifecycle stage and autonomy level change only through an approved stage gate."
+                .to_string(),
+        ));
     }
     if (body.quarterly_budget_amount.is_some() || body.quarterly_budget_currency.is_some())
         && !matches!(session.role, RoleCode::Admin | RoleCode::GovernanceOffice)
@@ -1085,25 +1111,35 @@ pub async fn import_assets_csv(
     .await?;
 
     let parsed = parse_csv(&body.csv);
+    if parsed.rows.len() > 500 {
+        return Err(AppError::BadRequest(
+            "CSV import is limited to 500 rows per request.".to_string(),
+        ));
+    }
+
+    let is_owner = session.role == RoleCode::AssetOwner;
+    if is_owner && session.business_unit_id.is_none() {
+        return Err(AppError::Forbidden(
+            "Asset Owners must be assigned to a business unit to import assets.".to_string(),
+        ));
+    }
+
     let mut imported = 0usize;
-
-    let default_bu: Option<(String,)> = sqlx::query_as(r#"SELECT id FROM "BusinessUnit" LIMIT 1"#)
-        .fetch_optional(&state.pool)
-        .await?;
-    let default_bu_id = default_bu
-        .map(|r| r.0)
-        .ok_or_else(|| AppError::BadRequest("No business unit exists.".to_string()))?;
-
+    let mut errors: Vec<String> = Vec::new();
     let mut tx = state.pool.begin().await?;
-    for row in parsed.rows {
-        let Some(name) = row.get("name").filter(|s| !s.is_empty()) else {
+
+    for (idx, row) in parsed.rows.into_iter().enumerate() {
+        let row_num = idx + 1;
+        let Some(name) = row.get("name").map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+            errors.push(format!("Row {row_num}: missing asset name."));
             continue;
         };
-        let code = row
+
+        let explicit_code = row
             .get("assetCode")
-            .filter(|s| !s.is_empty())
-            .cloned()
-            .unwrap_or_else(|| format!("AI-{}", (Utc::now().timestamp_millis() % 9000) + 1000));
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
         let asset_type = row
             .get("assetType")
             .and_then(|s| AssetType::from_str_opt(s))
@@ -1124,18 +1160,87 @@ pub async fn import_assets_csv(
         };
         let country = row
             .get("country")
+            .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .cloned()
             .unwrap_or_else(|| "Singapore".to_string());
         let is_agent = row.get("isAgent").map(|s| s == "true").unwrap_or(false);
+
+        if let Some(ref code) = explicit_code {
+            let existing: Option<(String,)> =
+                sqlx::query_as(r#"SELECT id FROM "AIAsset" WHERE "assetCode" = $1 FOR UPDATE"#)
+                    .bind(code)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+
+            if let Some((existing_id,)) = existing {
+                let scope = load_asset_scope(&state.pool, &existing_id).await?;
+                if let Err(err) = ensure_asset_write(&session, &scope) {
+                    errors.push(format!("Row {row_num} ({code}): {err}"));
+                    continue;
+                }
+                sqlx::query(
+                    r#"
+                    UPDATE "AIAsset"
+                    SET name = $1, description = $2, "assetType" = $3::"AssetType",
+                        country = $4, "isAgent" = $5, "updatedAt" = NOW()
+                    WHERE id = $6
+                    "#,
+                )
+                .bind(name)
+                .bind(row.get("description").cloned().unwrap_or_default())
+                .bind(asset_type.as_str())
+                .bind(&country)
+                .bind(is_agent)
+                .bind(&existing_id)
+                .execute(&mut *tx)
+                .await?;
+                imported += 1;
+                continue;
+            }
+        }
+
+        let bu_id = if is_owner {
+            session.business_unit_id.clone().unwrap_or_default()
+        } else if let Some(col_bu) = row
+            .get("businessUnitId")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            let valid_bu: Option<(String,)> =
+                sqlx::query_as(r#"SELECT id FROM "BusinessUnit" WHERE id = $1"#)
+                    .bind(col_bu)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            let Some((valid_id,)) = valid_bu else {
+                errors.push(format!(
+                    "Row {row_num}: invalid businessUnitId \"{col_bu}\"."
+                ));
+                continue;
+            };
+            valid_id
+        } else if let Some(ref sbu) = session.business_unit_id {
+            sbu.clone()
+        } else {
+            errors.push(format!("Row {row_num}: businessUnitId is required."));
+            continue;
+        };
+
+        let code = match explicit_code {
+            Some(c) => c,
+            None => generate_unique_asset_code(&mut tx).await?,
+        };
+        let owner_id = if is_owner {
+            Some(session.id.clone())
+        } else {
+            None
+        };
 
         sqlx::query(
             r#"
             INSERT INTO "AIAsset"
               (id, "assetCode", name, description, "assetType", "businessUnitId", country,
-               "lifecycleStage", "autonomyLevel", "isAgent", "createdAt", "updatedAt")
-            VALUES ($1, $2, $3, $4, $5::"AssetType", $6, $7, $8::"LifecycleStage", $9::"AutonomyLevel", $10, NOW(), NOW())
-            ON CONFLICT ("assetCode") DO UPDATE SET name = EXCLUDED.name, "updatedAt" = NOW()
+               "ownerId", "lifecycleStage", "autonomyLevel", "isAgent", "createdAt", "updatedAt")
+            VALUES ($1, $2, $3, $4, $5::"AssetType", $6, $7, $8, $9::"LifecycleStage", $10::"AutonomyLevel", $11, NOW(), NOW())
             "#,
         )
         .bind(uuid::Uuid::new_v4().to_string())
@@ -1143,8 +1248,9 @@ pub async fn import_assets_csv(
         .bind(name)
         .bind(row.get("description").cloned().unwrap_or_default())
         .bind(asset_type.as_str())
-        .bind(&default_bu_id)
+        .bind(&bu_id)
         .bind(&country)
+        .bind(&owner_id)
         .bind(stage.as_str())
         .bind(autonomy.as_str())
         .bind(is_agent)
@@ -1163,11 +1269,11 @@ pub async fn import_assets_csv(
             entity_type: "AI_ASSET".to_string(),
             entity_id: "BULK".to_string(),
             before_state: None,
-            after_state: Some(json!({ "imported": imported })),
+            after_state: Some(json!({ "imported": imported, "errorCount": errors.len() })),
         },
     )
     .await?;
     tx.commit().await?;
 
-    Ok(Json(json!({ "ok": true, "imported": imported })).into_response())
+    Ok(Json(json!({ "ok": true, "imported": imported, "errors": errors })).into_response())
 }

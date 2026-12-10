@@ -434,6 +434,7 @@ pub async fn import_risks_csv(
 
     let parsed = parse_csv(&body.csv);
     let mut imported = 0usize;
+    let mut tx = state.pool.begin().await?;
 
     for row in parsed.rows {
         let Some(title) = row.get("title").filter(|s| !s.is_empty()) else {
@@ -445,7 +446,7 @@ pub async fn import_risks_csv(
         let asset_row: Option<(String,)> =
             sqlx::query_as(r#"SELECT id FROM "AIAsset" WHERE "assetCode" = $1"#)
                 .bind(asset_code)
-                .fetch_optional(&state.pool)
+                .fetch_optional(&mut *tx)
                 .await?;
         let Some((asset_id,)) = asset_row else {
             continue;
@@ -500,11 +501,26 @@ pub async fn import_risks_csv(
         .bind(res_l)
         .bind(res_i)
         .bind(&session.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
 
         imported += 1;
     }
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "RISKS_IMPORTED".to_string(),
+            entity_type: "RISK".to_string(),
+            entity_id: "BULK".to_string(),
+            before_state: None,
+            after_state: Some(json!({ "imported": imported })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true, "imported": imported })).into_response())
 }

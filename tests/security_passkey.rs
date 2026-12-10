@@ -371,12 +371,10 @@ async fn test_passkey_registration_login_challenges_and_ownership() {
         .unwrap();
 
     // 9. R2-H1: Registering a passkey revokes all other existing sessions of the user.
-    let current_sid = aegis_rust::auth::session::decode_session(
-        &cfg,
-        Some(cookie_a.split_once('=').unwrap().1),
-    )
-    .unwrap()
-    .sid;
+    let current_sid =
+        aegis_rust::auth::session::decode_session(&cfg, Some(cookie_a.split_once('=').unwrap().1))
+            .unwrap()
+            .sid;
     let user_a_session = aegis_rust::auth::session::resolve_session_from_token(
         &pool,
         &cfg,
