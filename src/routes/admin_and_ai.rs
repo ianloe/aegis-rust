@@ -14,7 +14,7 @@ use crate::{
         AI_PROVIDER_CONFIG_KEY, AiProviderConfig, AiProviderType, generate_ai_completion,
         get_stored_ai_config, mask_ai_config,
     },
-    audit::{AuditInput, append_audit_in_tx, verify_audit_log_chain},
+    audit::{AuditInput, append_audit_in_tx, verify_audit_log_chain, write_audit_log},
     auth::{password::hash_password, session::require_api_session},
     error::{AppError, AppResult},
     governance::alerts::run_governance_digest_alerts,
@@ -793,11 +793,36 @@ pub async fn patch_ai_config(
     Ok(Json(json!({ "ok": true })).into_response())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InsightScope {
+    Executive,
+    Risk,
+    Portfolio,
+}
+
+impl InsightScope {
+    fn from_str_opt(s: &str) -> Option<Self> {
+        match s.trim().to_uppercase().as_str() {
+            "EXECUTIVE" => Some(Self::Executive),
+            "RISK" => Some(Self::Risk),
+            "PORTFOLIO" => Some(Self::Portfolio),
+            _ => None,
+        }
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Executive => "EXECUTIVE",
+            Self::Risk => "RISK",
+            Self::Portfolio => "PORTFOLIO",
+        }
+    }
+}
+
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AiInsightsBody {
     pub scope: Option<String>,
-    pub prompt: Option<String>,
 }
 
 pub async fn post_ai_insights(
@@ -806,13 +831,50 @@ pub async fn post_ai_insights(
     Json(body): Json<AiInsightsBody>,
 ) -> AppResult<Response> {
     let token = crate::auth::session::extract_session_token(&jar);
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
         Some(Permission::AssetsRead),
     )
     .await?;
+
+    let scope = match body.scope {
+        Some(ref s) => InsightScope::from_str_opt(s).ok_or_else(|| {
+            AppError::BadRequest(
+                "Invalid scope. Must be EXECUTIVE, RISK, or PORTFOLIO.".to_string(),
+            )
+        })?,
+        None => InsightScope::Executive,
+    };
+
+    let user_rl = state.rate_limiter.check(
+        &format!("ai-insights-user:{}", session.id),
+        10,
+        60 * 60 * 1000,
+    );
+    if !user_rl.allowed {
+        return Err(AppError::RateLimited {
+            message: format!(
+                "AI insights rate limit exceeded. Try again in {}s.",
+                user_rl.retry_after_seconds
+            ),
+            retry_after_seconds: user_rl.retry_after_seconds,
+        });
+    }
+
+    let org_rl = state
+        .rate_limiter
+        .check("ai-insights-org", 200, 24 * 60 * 60 * 1000);
+    if !org_rl.allowed {
+        return Err(AppError::RateLimited {
+            message: format!(
+                "Organisation daily AI insights limit reached. Try again in {}s.",
+                org_rl.retry_after_seconds
+            ),
+            retry_after_seconds: org_rl.retry_after_seconds,
+        });
+    }
 
     let asset_count: (i64,) = sqlx::query_as(r#"SELECT COUNT(*) FROM "AIAsset""#)
         .fetch_one(&state.pool)
@@ -823,14 +885,12 @@ pub async fn post_ai_insights(
     .fetch_one(&state.pool)
     .await?;
 
-    let scope = body.scope.unwrap_or_else(|| "EXECUTIVE".to_string());
+    let scope_str = scope.as_str();
     let system_prompt = "You are Aegis AI Governance Advisor. Provide concise, evidence-based governance insights aligned with FRAME and AAEF.";
-    let user_prompt = body.prompt.unwrap_or_else(|| {
-        format!(
-            "Summarize governance posture for scope {scope}: {} total AI assets, {} open risks above appetite.",
-            asset_count.0, risk_breaches.0
-        )
-    });
+    let user_prompt = format!(
+        "Summarize governance posture for scope {scope_str}: {} total AI assets, {} open risks above appetite.",
+        asset_count.0, risk_breaches.0
+    );
 
     let (text, provider, model) = generate_ai_completion(
         &state.pool,
@@ -841,6 +901,24 @@ pub async fn post_ai_insights(
     )
     .await
     .map_err(AppError::BadRequest)?;
+
+    write_audit_log(
+        &state.pool,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "AI_INSIGHT_GENERATED".to_string(),
+            entity_type: "AI_INSIGHT".to_string(),
+            entity_id: scope_str.to_string(),
+            before_state: None,
+            after_state: Some(json!({
+                "scope": scope_str,
+                "provider": provider,
+                "model": model,
+            })),
+        },
+    )
+    .await?;
 
     Ok(Json(json!({
         "insight": text,
