@@ -11,7 +11,10 @@ use serde_json::json;
 
 use crate::{
     audit::{AuditInput, append_audit_in_tx},
-    auth::{session::require_api_session, telemetry_key::authenticate_telemetry_or_session},
+    auth::{
+        session::require_api_session,
+        telemetry_key::{authenticate_telemetry_or_session, is_asset_allowed_for_key},
+    },
     csv_util::{parse_csv, to_csv},
     error::{AppError, AppResult},
     models::{
@@ -635,6 +638,17 @@ pub async fn get_asset_gate(
 ) -> AppResult<Response> {
     let session_token = crate::auth::session::extract_session_token(&jar);
 
+    let auth = authenticate_telemetry_or_session(
+        &state.pool,
+        &state.config,
+        &headers,
+        session_token,
+        Permission::AssetsRead,
+        None,
+        "gate:read",
+    )
+    .await?;
+
     let asset: Option<(String, String, String, String, Option<String>)> = sqlx::query_as(
         r#"
         SELECT id, "assetCode", name, "runtimeGateStatus"::text, "runtimeGateReason"
@@ -650,16 +664,9 @@ pub async fn get_asset_gate(
         return Err(AppError::NotFound("AI asset not found.".to_string()));
     };
 
-    let auth = authenticate_telemetry_or_session(
-        &state.pool,
-        &state.config,
-        &headers,
-        session_token,
-        Permission::AssetsRead,
-        Some(&asset_code),
-        "gate:read",
-    )
-    .await?;
+    if auth.key_id.is_some() && !is_asset_allowed_for_key(&auth.allowed_asset_codes, &asset_code) {
+        return Err(AppError::NotFound("AI asset not found.".to_string()));
+    }
 
     if let Some(role) = auth.session_role
         && role == RoleCode::AssetOwner
