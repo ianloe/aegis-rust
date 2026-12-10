@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    audit::{AuditInput, write_audit_log},
+    audit::{AuditInput, append_audit_in_tx, write_audit_log},
     auth::{
         mfa::{build_otpauth_uri, generate_totp_secret, verify_totp_code_with_step},
         password::{hash_password, verify_password},
@@ -155,10 +155,9 @@ pub async fn login(
                 ));
             }
 
-            let totp_rate =
-                state
-                    .rate_limiter
-                    .check(&format!("totp-user:{id}"), 5, 5 * 60 * 1000);
+            let totp_rate = state
+                .rate_limiter
+                .check(&format!("totp-user:{id}"), 5, 5 * 60 * 1000);
             if !totp_rate.allowed {
                 return Err(AppError::RateLimited {
                     message: format!(
@@ -187,11 +186,13 @@ pub async fn login(
                 .bind(&ch_id)
                 .execute(&state.pool)
                 .await?;
-            sqlx::query(r#"UPDATE "User" SET "lastTotpStep" = $1, "updatedAt" = NOW() WHERE id = $2"#)
-                .bind(step as i32)
-                .bind(&id)
-                .execute(&state.pool)
-                .await?;
+            sqlx::query(
+                r#"UPDATE "User" SET "lastTotpStep" = $1, "updatedAt" = NOW() WHERE id = $2"#,
+            )
+            .bind(step as i32)
+            .bind(&id)
+            .execute(&state.pool)
+            .await?;
 
             let role = RoleCode::from_str_opt(&role_str).unwrap_or(RoleCode::Executive);
             let session_user = SessionUser {
@@ -436,11 +437,10 @@ pub async fn get_security(State(state): State<AppState>, jar: CookieJar) -> AppR
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
     let session = require_api_session(&state.pool, &state.config, token, None).await?;
 
-    let row: (bool,) =
-        sqlx::query_as(r#"SELECT "mfaEnabled" FROM "User" WHERE id = $1"#)
-            .bind(&session.id)
-            .fetch_one(&state.pool)
-            .await?;
+    let row: (bool,) = sqlx::query_as(r#"SELECT "mfaEnabled" FROM "User" WHERE id = $1"#)
+        .bind(&session.id)
+        .fetch_one(&state.pool)
+        .await?;
 
     let passkeys: Vec<(String, String, chrono::DateTime<Utc>, Option<chrono::DateTime<Utc>>)> =
         sqlx::query_as(
@@ -488,15 +488,51 @@ pub async fn post_security(
 
     match body.action.as_str() {
         "setup_mfa" => {
+            let row: (bool, String) =
+                sqlx::query_as(r#"SELECT "mfaEnabled", "passwordHash" FROM "User" WHERE id = $1"#)
+                    .bind(&session.id)
+                    .fetch_one(&state.pool)
+                    .await?;
+
+            if row.0 {
+                return Err(AppError::Conflict(
+                    "MFA is already enabled. Disable it first.".to_string(),
+                ));
+            }
+
+            let cur_pw = body.current_password.as_deref().unwrap_or("");
+            if cur_pw.is_empty() || !verify_password(cur_pw, &row.1) {
+                return Err(AppError::Unauthorized(
+                    "Current password is incorrect.".to_string(),
+                ));
+            }
+
             let secret = generate_totp_secret();
             let encrypted = encrypt_secret(&state.config, &secret);
+
+            let mut tx = state.pool.begin().await?;
             sqlx::query(
-                r#"UPDATE "User" SET "mfaSecret" = $1, "mfaEnabled" = false, "updatedAt" = NOW() WHERE id = $2"#,
+                r#"UPDATE "User" SET "mfaPendingSecret" = $1, "updatedAt" = NOW() WHERE id = $2"#,
             )
             .bind(&encrypted)
             .bind(&session.id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
+
+            append_audit_in_tx(
+                &mut tx,
+                AuditInput {
+                    actor_id: Some(session.id.clone()),
+                    actor_email: session.email.clone(),
+                    action: "MFA_SETUP_STARTED".to_string(),
+                    entity_type: "USER".to_string(),
+                    entity_id: session.id.clone(),
+                    before_state: None,
+                    after_state: Some(json!({ "mfaSetupStarted": true })),
+                },
+            )
+            .await?;
+            tx.commit().await?;
 
             let otpauth_uri = build_otpauth_uri(&session.email, &secret, "Aegis");
             Ok(Json(json!({
@@ -506,78 +542,180 @@ pub async fn post_security(
             .into_response())
         }
         "verify_mfa" => {
+            let totp_rate =
+                state
+                    .rate_limiter
+                    .check(&format!("totp-user:{}", session.id), 5, 5 * 60 * 1000);
+            if !totp_rate.allowed {
+                return Err(AppError::RateLimited {
+                    message: format!(
+                        "Too many MFA attempts. Try again in {}s.",
+                        totp_rate.retry_after_seconds
+                    ),
+                    retry_after_seconds: totp_rate.retry_after_seconds,
+                });
+            }
+
             let code = body.code.unwrap_or_default();
             let row: (Option<String>,) =
-                sqlx::query_as(r#"SELECT "mfaSecret" FROM "User" WHERE id = $1"#)
+                sqlx::query_as(r#"SELECT "mfaPendingSecret" FROM "User" WHERE id = $1"#)
                     .bind(&session.id)
                     .fetch_one(&state.pool)
                     .await?;
-            let secret = decrypt_secret(&state.config, row.0.as_deref());
+
+            let Some(pending_encrypted) = row.0 else {
+                return Err(AppError::BadRequest(
+                    "MFA setup has not been initiated.".to_string(),
+                ));
+            };
+            let secret = decrypt_secret(&state.config, Some(&pending_encrypted));
             if secret.is_empty() {
                 return Err(AppError::BadRequest(
                     "MFA setup has not been initiated.".to_string(),
                 ));
             }
-            let check = verify_totp_code_with_step(
-                &secret,
-                &code,
-                1,
-                Utc::now().timestamp_millis(),
-                None,
-            );
+            let check =
+                verify_totp_code_with_step(&secret, &code, 1, Utc::now().timestamp_millis(), None);
             let Some(step) = check.step.filter(|_| check.valid) else {
                 return Err(AppError::BadRequest(
                     "Invalid 6-digit authenticator code.".to_string(),
                 ));
             };
 
+            let mut tx = state.pool.begin().await?;
             sqlx::query(
-                r#"UPDATE "User" SET "mfaEnabled" = true, "lastTotpStep" = $1, "updatedAt" = NOW() WHERE id = $2"#,
+                r#"
+                UPDATE "User"
+                SET "mfaSecret" = $1, "mfaPendingSecret" = NULL, "mfaEnabled" = true,
+                    "lastTotpStep" = $2, "updatedAt" = NOW()
+                WHERE id = $3
+                "#,
             )
+            .bind(&pending_encrypted)
             .bind(step as i32)
             .bind(&session.id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
 
-            let _ = write_audit_log(
-                &state.pool,
+            append_audit_in_tx(
+                &mut tx,
                 AuditInput {
                     actor_id: Some(session.id.clone()),
-                    actor_email: session.email,
+                    actor_email: session.email.clone(),
                     action: "MFA_ENABLED".to_string(),
                     entity_type: "USER".to_string(),
-                    entity_id: session.id,
-                    before_state: None,
+                    entity_id: session.id.clone(),
+                    before_state: Some(json!({ "mfaEnabled": false })),
                     after_state: Some(json!({ "mfaEnabled": true })),
                 },
             )
-            .await;
+            .await?;
+            tx.commit().await?;
 
             Ok(Json(json!({ "ok": true, "mfaEnabled": true })).into_response())
         }
         "disable_mfa" => {
+            let totp_rate =
+                state
+                    .rate_limiter
+                    .check(&format!("totp-user:{}", session.id), 5, 5 * 60 * 1000);
+            if !totp_rate.allowed {
+                return Err(AppError::RateLimited {
+                    message: format!(
+                        "Too many MFA attempts. Try again in {}s.",
+                        totp_rate.retry_after_seconds
+                    ),
+                    retry_after_seconds: totp_rate.retry_after_seconds,
+                });
+            }
+
             let pw = body.current_password.unwrap_or_default();
-            let row: (String,) =
-                sqlx::query_as(r#"SELECT "passwordHash" FROM "User" WHERE id = $1"#)
-                    .bind(&session.id)
-                    .fetch_one(&state.pool)
-                    .await?;
+            let code = body.code.unwrap_or_default();
+            let row: (String, bool, Option<String>, Option<i32>) = sqlx::query_as(
+                r#"SELECT "passwordHash", "mfaEnabled", "mfaSecret", "lastTotpStep" FROM "User" WHERE id = $1"#,
+            )
+            .bind(&session.id)
+            .fetch_one(&state.pool)
+            .await?;
+
             if !verify_password(&pw, &row.0) {
                 return Err(AppError::Unauthorized(
                     "Current password is incorrect.".to_string(),
                 ));
             }
+            if !row.1 || row.2.is_none() {
+                return Err(AppError::BadRequest(
+                    "MFA is not enabled for this account.".to_string(),
+                ));
+            }
 
-            sqlx::query(
-                r#"UPDATE "User" SET "mfaEnabled" = false, "mfaSecret" = NULL, "lastTotpStep" = NULL, "updatedAt" = NOW() WHERE id = $1"#,
+            let secret = decrypt_secret(&state.config, row.2.as_deref());
+            let totp_check = verify_totp_code_with_step(
+                &secret,
+                &code,
+                1,
+                Utc::now().timestamp_millis(),
+                row.3.map(i64::from),
+            );
+            if !totp_check.valid || totp_check.step.is_none() {
+                return Err(AppError::Unauthorized(
+                    "Invalid or already-used 6-digit authenticator code.".to_string(),
+                ));
+            }
+
+            let mut tx = state.pool.begin().await?;
+            let updated: (i32,) = sqlx::query_as(
+                r#"
+                UPDATE "User"
+                SET "mfaEnabled" = false, "mfaSecret" = NULL, "mfaPendingSecret" = NULL,
+                    "lastTotpStep" = NULL, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW()
+                WHERE id = $1
+                RETURNING "sessionVersion"
+                "#,
             )
             .bind(&session.id)
-            .execute(&state.pool)
+            .fetch_one(&mut *tx)
             .await?;
 
-            Ok(Json(json!({ "ok": true, "mfaEnabled": false })).into_response())
+            append_audit_in_tx(
+                &mut tx,
+                AuditInput {
+                    actor_id: Some(session.id.clone()),
+                    actor_email: session.email.clone(),
+                    action: "MFA_DISABLED".to_string(),
+                    entity_type: "USER".to_string(),
+                    entity_id: session.id.clone(),
+                    before_state: Some(json!({ "mfaEnabled": true })),
+                    after_state: Some(json!({ "mfaEnabled": false })),
+                },
+            )
+            .await?;
+            tx.commit().await?;
+
+            let mut refreshed = session.clone();
+            refreshed.session_version = updated.0;
+            let cookie = build_session_cookie(&state.config, &refreshed);
+
+            Ok((
+                jar.add(cookie),
+                Json(json!({ "ok": true, "mfaEnabled": false })),
+            )
+                .into_response())
         }
         "change_password" => {
+            let pw_rate = state
+                .rate_limiter
+                .peek(&format!("pw-change:{}", session.id), 5);
+            if !pw_rate.allowed {
+                return Err(AppError::RateLimited {
+                    message: format!(
+                        "Too many incorrect password attempts. Try again in {}s.",
+                        pw_rate.retry_after_seconds
+                    ),
+                    retry_after_seconds: pw_rate.retry_after_seconds,
+                });
+            }
+
             let cur_pw = body.current_password.unwrap_or_default();
             let new_pw = body.new_password.unwrap_or_default();
             if new_pw.len() < 10 {
@@ -591,22 +729,53 @@ pub async fn post_security(
                     .fetch_one(&state.pool)
                     .await?;
             if !verify_password(&cur_pw, &row.0) {
+                state
+                    .rate_limiter
+                    .check(&format!("pw-change:{}", session.id), 5, 15 * 60 * 1000);
                 return Err(AppError::Unauthorized(
                     "Current password is incorrect.".to_string(),
                 ));
             }
             let new_hash = hash_password(&new_pw);
-            sqlx::query(
-                r#"UPDATE "User" SET "passwordHash" = $1, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW() WHERE id = $2"#,
+
+            let mut tx = state.pool.begin().await?;
+            let updated: (i32,) = sqlx::query_as(
+                r#"
+                UPDATE "User"
+                SET "passwordHash" = $1, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW()
+                WHERE id = $2
+                RETURNING "sessionVersion"
+                "#,
             )
             .bind(&new_hash)
             .bind(&session.id)
-            .execute(&state.pool)
+            .fetch_one(&mut *tx)
             .await?;
 
-            Ok(Json(json!({ "ok": true })).into_response())
+            append_audit_in_tx(
+                &mut tx,
+                AuditInput {
+                    actor_id: Some(session.id.clone()),
+                    actor_email: session.email.clone(),
+                    action: "PASSWORD_CHANGED".to_string(),
+                    entity_type: "USER".to_string(),
+                    entity_id: session.id.clone(),
+                    before_state: None,
+                    after_state: Some(json!({ "passwordChanged": true })),
+                },
+            )
+            .await?;
+            tx.commit().await?;
+
+            let mut refreshed = session.clone();
+            refreshed.session_version = updated.0;
+            let cookie = build_session_cookie(&state.config, &refreshed);
+
+            Ok((jar.add(cookie), Json(json!({ "ok": true }))).into_response())
         }
-        _ => Err(AppError::BadRequest("Unsupported security action.".to_string())),
+        _ => Err(AppError::BadRequest(
+            "Unsupported security action.".to_string(),
+        )),
     }
 }
 
@@ -621,7 +790,10 @@ pub async fn sso_initiate(State(state): State<AppState>) -> Response {
         return Redirect::to("/login?error=sso_misconfigured").into_response();
     };
 
-    let redirect_uri = format!("{}/api/auth/sso/callback", state.config.app_origin.trim_end_matches('/'));
+    let redirect_uri = format!(
+        "{}/api/auth/sso/callback",
+        state.config.app_origin.trim_end_matches('/')
+    );
     let mut state_bytes = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut state_bytes);
     let state_param = hex::encode(state_bytes);
