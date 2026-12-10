@@ -13,6 +13,7 @@
   <button type="button" data-tab="users" id="tab-btn-users" class="tab-btn px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">Users &amp; Roles</button>
   <button type="button" data-tab="bus" id="tab-btn-bus" class="tab-btn px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">Business Units</button>
   <button type="button" data-tab="rubrics" id="tab-btn-rubrics" class="tab-btn px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">FRAME &amp; AAEF Rules</button>
+  <a href="/integrations" class="px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">Alerts &amp; Integrations &rarr;</a>
 </div>
 
 <!-- Tab 1: Thresholds & Cadence -->
@@ -130,6 +131,20 @@
 
 <!-- Tab 3: Users & Roles -->
 <div id="tab-users" class="tab-panel hidden space-y-6">
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+    <div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
+      <div class="font-semibold text-slate-900 mb-1">Administrator</div>
+      <p class="text-slate-600">Full system configuration, user &amp; BU management, AI provider keys, and telemetry keys.</p>
+    </div>
+    <div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
+      <div class="font-semibold text-slate-900 mb-1">Editors (Governance Office, Asset Owner, Assessor)</div>
+      <p class="text-slate-600">Register assets, run FRAME/AAEF appraisals, manage risks/controls, and triage Shadow AI.</p>
+    </div>
+    <div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
+      <div class="font-semibold text-slate-900 mb-1">Viewers (Executive, Auditor)</div>
+      <p class="text-slate-600">Read-only portfolio oversight, Board Pack PDF export, compliance posture, and audit log inspection.</p>
+    </div>
+  </div>
   <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
     <h2 class="font-semibold text-slate-800 mb-3">Create User</h2>
     <form id="createUserForm" class="grid grid-cols-1 md:grid-cols-5 gap-3 text-sm">
@@ -204,5 +219,5 @@
   </div>
 </div>
 
-<script src="/static/js/admin.js"></script>
+<script src="/static/js/admin.js?v=20261210e"></script>
 {% endblock %}

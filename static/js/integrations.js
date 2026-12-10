@@ -3,10 +3,21 @@ document.addEventListener('DOMContentLoaded', () => {
   const toastEl = document.getElementById('intToast');
 
   async function loadIntegrations() {
-    const [keysRes, alertsRes] = await Promise.all([
+    const [keysRes, alertsRes, assetsRes] = await Promise.all([
       fetch('/api/telemetry/keys'),
       fetch('/api/alerts'),
+      fetch('/api/assets'),
     ]);
+
+    if (assetsRes.ok) {
+      const { assets } = await assetsRes.json();
+      const sel = document.getElementById('simTelAsset');
+      if (sel) {
+        sel.replaceChildren(
+          ...(assets || []).map((a) => el('option', { value: a.assetCode, textContent: `${a.assetCode} - ${a.name}` }))
+        );
+      }
+    }
 
     if (keysRes.ok) {
       const { keys } = await keysRes.json();
@@ -26,7 +37,31 @@ document.addEventListener('DOMContentLoaded', () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ id: k.id, isActive: !k.isActive }),
               });
-              loadIntegrations();
+              const simForm = document.getElementById('simTelemetryForm');
+  if (simForm) {
+    simForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await fetch('/api/telemetry/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assetCode: document.getElementById('simTelAsset').value,
+          eventType: 'COST_ACTUAL',
+          amount: Number(document.getElementById('simTelAmount').value || 250),
+          currency: 'SGD',
+          quarter: '2026-Q4',
+          description: 'Simulated inference telemetry cost',
+        }),
+      });
+      if (res.ok) showToast(toastEl, 'Simulated telemetry event ingested.');
+      else {
+        const err = await res.json().catch(() => ({}));
+        showToast(toastEl, err.error || 'Telemetry simulation failed.', false);
+      }
+    });
+  }
+
+  loadIntegrations();
             });
 
             const delBtn = el('button', {
@@ -35,7 +70,31 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             delBtn.addEventListener('click', async () => {
               await fetch(`/api/telemetry/keys?id=${encodeURIComponent(k.id)}`, { method: 'DELETE' });
-              loadIntegrations();
+              const simForm = document.getElementById('simTelemetryForm');
+  if (simForm) {
+    simForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await fetch('/api/telemetry/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assetCode: document.getElementById('simTelAsset').value,
+          eventType: 'COST_ACTUAL',
+          amount: Number(document.getElementById('simTelAmount').value || 250),
+          currency: 'SGD',
+          quarter: '2026-Q4',
+          description: 'Simulated inference telemetry cost',
+        }),
+      });
+      if (res.ok) showToast(toastEl, 'Simulated telemetry event ingested.');
+      else {
+        const err = await res.json().catch(() => ({}));
+        showToast(toastEl, err.error || 'Telemetry simulation failed.', false);
+      }
+    });
+  }
+
+  loadIntegrations();
             });
 
             return el('tr', {}, [
@@ -119,18 +178,51 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('createKeyForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const codes = document.getElementById('kAssets').value.split(',').map((s) => s.trim()).filter(Boolean);
+    const allowAll = document.getElementById('kAllowAll')?.checked || false;
+    const codes = allowAll
+      ? ['*']
+      : document.getElementById('kAssets').value.split(',').map((s) => s.trim()).filter(Boolean);
+    const scopes = Array.from(document.querySelectorAll('.k-scope:checked')).map((c) => c.value);
     const res = await fetch('/api/telemetry/keys', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: document.getElementById('kName').value, allowedAssetCodes: codes }),
+      body: JSON.stringify({
+        name: document.getElementById('kName').value,
+        allowedAssetCodes: codes,
+        allowAllAssets: allowAll,
+        scopes,
+      }),
     });
     const data = await res.json();
     if (res.ok) {
       document.getElementById('newKeyValue').textContent = data.key.rawKey;
       document.getElementById('newKeyBanner').classList.remove('hidden');
       e.target.reset();
-      loadIntegrations();
+      const simForm = document.getElementById('simTelemetryForm');
+  if (simForm) {
+    simForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await fetch('/api/telemetry/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assetCode: document.getElementById('simTelAsset').value,
+          eventType: 'COST_ACTUAL',
+          amount: Number(document.getElementById('simTelAmount').value || 250),
+          currency: 'SGD',
+          quarter: '2026-Q4',
+          description: 'Simulated inference telemetry cost',
+        }),
+      });
+      if (res.ok) showToast(toastEl, 'Simulated telemetry event ingested.');
+      else {
+        const err = await res.json().catch(() => ({}));
+        showToast(toastEl, err.error || 'Telemetry simulation failed.', false);
+      }
+    });
+  }
+
+  loadIntegrations();
     } else {
       showToast(toastEl, data.error || 'Failed to generate key.', false);
     }
@@ -148,6 +240,30 @@ document.addEventListener('DOMContentLoaded', () => {
         );
       } else {
         showToast(toastEl, 'Failed to run digest.', false);
+      }
+    });
+  }
+
+  const simForm = document.getElementById('simTelemetryForm');
+  if (simForm) {
+    simForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await fetch('/api/telemetry/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assetCode: document.getElementById('simTelAsset').value,
+          eventType: 'COST_ACTUAL',
+          amount: Number(document.getElementById('simTelAmount').value || 250),
+          currency: 'SGD',
+          quarter: '2026-Q4',
+          description: 'Simulated inference telemetry cost',
+        }),
+      });
+      if (res.ok) showToast(toastEl, 'Simulated telemetry event ingested.');
+      else {
+        const err = await res.json().catch(() => ({}));
+        showToast(toastEl, err.error || 'Telemetry simulation failed.', false);
       }
     });
   }

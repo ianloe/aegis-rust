@@ -2,57 +2,151 @@
 {% block title %}AI Asset Register | Aegis{% endblock %}
 {% block page_title %}AI Asset Register{% endblock %}
 {% block content %}
-<div class="flex items-center justify-between mb-4">
+<div id="assetsToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
+
+<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
   <p class="text-sm text-slate-600">Enterprise inventory of AI copilots, models, RAG assistants, and autonomous agents.</p>
-  <div class="flex gap-2">
+  <div class="flex flex-wrap gap-2">
+    <button id="toggleImportAssetBtn" type="button" class="px-3 py-1.5 text-xs border border-slate-300 bg-white rounded hover:bg-slate-50">Import CSV</button>
     <a href="/api/assets/export" class="px-3 py-1.5 text-xs border border-slate-300 bg-white rounded hover:bg-slate-50">Export CSV</a>
     <button id="toggleCreateAssetBtn" type="button" class="px-3 py-1.5 text-xs bg-sky-700 text-white rounded hover:bg-sky-800">+ Register AI Asset</button>
   </div>
 </div>
 
+<!-- CSV Import Card -->
+<div id="importAssetModal" class="hidden mb-6 bg-white p-5 rounded-lg border border-slate-200 shadow-sm space-y-3">
+  <div class="flex items-center justify-between">
+    <h3 class="font-semibold text-slate-800 text-sm">Import AI Assets from CSV</h3>
+    <span class="text-xs text-slate-500">Columns: assetCode, name, description, assetType, businessUnitCode, country, lifecycleStage, autonomyLevel</span>
+  </div>
+  <input type="file" id="assetCsvFile" accept=".csv,text/csv" class="block text-xs" />
+  <div class="flex gap-2">
+    <button id="validateAssetCsvBtn" type="button" class="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white hover:bg-slate-50">Validate CSV</button>
+    <button id="commitAssetCsvBtn" type="button" class="hidden px-3 py-1.5 text-xs bg-emerald-700 text-white rounded hover:bg-emerald-800">Commit Import</button>
+  </div>
+  <div id="assetCsvPreview" class="text-xs text-slate-600"></div>
+</div>
+
+<!-- Create Asset Form -->
 <div id="createModal" class="hidden mb-6 bg-white p-5 rounded-lg border border-slate-200 shadow-sm">
   <h3 class="font-semibold text-slate-800 mb-3">Register New AI Asset</h3>
   <form id="createAssetForm" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
-    <input type="text" id="aName" required placeholder="Asset Name" class="px-3 py-2 border rounded" />
-    <input type="text" id="aCode" placeholder="Code (e.g. AI-101)" class="px-3 py-2 border rounded" />
-    <select id="aType" class="px-3 py-2 border rounded">
+    <input type="text" id="aName" required placeholder="Asset Name" class="px-3 py-2 border border-slate-300 rounded-md" />
+    <input type="text" id="aCode" placeholder="Code (optional, e.g. AI-101)" class="px-3 py-2 border border-slate-300 rounded-md" />
+    <select id="aType" class="px-3 py-2 border border-slate-300 rounded-md">
       <option value="COPILOT">Copilot</option>
       <option value="MODEL">Model</option>
       <option value="RAG_ASSISTANT">RAG Assistant</option>
       <option value="AUTONOMOUS_AGENT">Autonomous Agent</option>
       <option value="VENDOR_FEATURE">Vendor Feature</option>
+      <option value="OTHER">Other</option>
     </select>
-    <input type="text" id="aDesc" placeholder="Description" class="px-3 py-2 border rounded md:col-span-2" />
-    <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded hover:bg-sky-800">Save Asset</button>
+    <select id="aBu" class="px-3 py-2 border border-slate-300 rounded-md"></select>
+    <input type="text" id="aCountry" value="Singapore" placeholder="Country" class="px-3 py-2 border border-slate-300 rounded-md" />
+    <select id="aStage" class="px-3 py-2 border border-slate-300 rounded-md">
+      <option value="IDEA">Idea</option>
+      <option value="PILOT">Pilot</option>
+      <option value="PRODUCTION">Production</option>
+      <option value="RETIRED">Retired</option>
+    </select>
+    <select id="aAutonomy" class="px-3 py-2 border border-slate-300 rounded-md">
+      <option value="ASSISTIVE">Assistive</option>
+      <option value="HUMAN_IN_THE_LOOP">Human-in-the-Loop</option>
+      <option value="HUMAN_ON_THE_LOOP">Human-on-the-Loop</option>
+      <option value="AUTONOMOUS">Autonomous</option>
+    </select>
+    <select id="aSensitivity" class="px-3 py-2 border border-slate-300 rounded-md">
+      <option value="INTERNAL">Internal</option>
+      <option value="PUBLIC">Public</option>
+      <option value="CONFIDENTIAL">Confidential</option>
+      <option value="RESTRICTED">Restricted</option>
+    </select>
+    <select id="aSourcing" class="px-3 py-2 border border-slate-300 rounded-md">
+      <option value="IN_HOUSE">In-House</option>
+      <option value="VENDOR">Vendor</option>
+    </select>
+    <input type="text" id="aVendor" placeholder="Vendor Name (if Vendor-sourced)" class="hidden px-3 py-2 border border-slate-300 rounded-md" />
+    <input type="text" id="aDesc" placeholder="Description" class="px-3 py-2 border border-slate-300 rounded-md md:col-span-2" />
+    <label class="flex items-center gap-2 text-xs font-medium text-slate-700">
+      <input type="checkbox" id="aIsAgent" />
+      <span>This asset is an AI Agent (enrol in AAEF)</span>
+    </label>
+    <div class="md:col-span-3">
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">Save Asset</button>
+    </div>
   </form>
 </div>
 
+<!-- Filter Bar -->
+<div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm mb-4 space-y-3">
+  <div class="flex flex-wrap items-center gap-2 text-xs">
+    <input type="search" id="assetSearch" placeholder="Search code, name, vendor..." class="px-3 py-1.5 border border-slate-300 rounded-md w-56" />
+    <select id="assetBuFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white"><option value="">All BUs</option></select>
+    <select id="assetCountryFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white"><option value="">All Countries</option></select>
+    <select id="assetStageFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
+      <option value="">All Stages</option>
+      <option value="IDEA">Idea</option>
+      <option value="PILOT">Pilot</option>
+      <option value="PRODUCTION">Production</option>
+      <option value="RETIRED">Retired</option>
+    </select>
+    <select id="assetAutonomyFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
+      <option value="">All Autonomy</option>
+      <option value="ASSISTIVE">Assistive</option>
+      <option value="HUMAN_IN_THE_LOOP">Human-in-the-Loop</option>
+      <option value="HUMAN_ON_THE_LOOP">Human-on-the-Loop</option>
+      <option value="AUTONOMOUS">Autonomous</option>
+    </select>
+    <select id="assetAgentFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
+      <option value="">All Types</option>
+      <option value="AGENTS">AI Agents Only</option>
+      <option value="NON_AGENTS">Non-Agent Assets</option>
+    </select>
+    <select id="assetSourcingFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
+      <option value="">All Sourcing</option>
+      <option value="IN_HOUSE">In-House</option>
+      <option value="VENDOR">Vendor</option>
+    </select>
+    <span id="assetCountLabel" class="ml-auto text-slate-500 font-medium"></span>
+  </div>
+</div>
+
+<!-- 9-Column Register Table -->
 <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
   <table class="w-full text-sm text-left">
     <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
       <tr>
         <th class="px-4 py-3">Code</th>
-        <th class="px-4 py-3">Name</th>
-        <th class="px-4 py-3">Type</th>
+        <th class="px-4 py-3">AI Asset</th>
+        <th class="px-4 py-3">Business Unit</th>
         <th class="px-4 py-3">Lifecycle</th>
         <th class="px-4 py-3">Autonomy</th>
-        <th class="px-4 py-3">Runtime Gate</th>
+        <th class="px-4 py-3">Owner</th>
+        <th class="px-4 py-3">FRAME</th>
+        <th class="px-4 py-3">AAEF Profile</th>
+        <th class="px-4 py-3">Risks</th>
       </tr>
     </thead>
-    <tbody class="divide-y divide-slate-100">
+    <tbody id="assetsTableBody" class="divide-y divide-slate-100">
       {% for a in assets %}
       <tr class="hover:bg-slate-50">
         <td class="px-4 py-3 font-mono text-xs"><a href="/assets/{{ a.id }}" class="text-sky-700 hover:underline">{{ a.asset_code }}</a></td>
-        <td class="px-4 py-3 font-medium"><a href="/assets/{{ a.id }}" class="hover:underline">{{ a.name }}</a></td>
-        <td class="px-4 py-3 text-xs">{{ a.asset_type }}</td>
+        <td class="px-4 py-3 font-medium">
+          <a href="/assets/{{ a.id }}" class="hover:underline">{{ a.name }}</a>
+          <div class="text-[11px] text-slate-500">{{ a.asset_type }}</div>
+        </td>
+        <td class="px-4 py-3 text-xs">-</td>
         <td class="px-4 py-3 text-xs">{{ a.lifecycle_stage }}</td>
         <td class="px-4 py-3 text-xs">{{ a.autonomy_level }}</td>
-        <td class="px-4 py-3 text-xs font-semibold">{{ a.runtime_gate_status }}</td>
+        <td class="px-4 py-3 text-xs">-</td>
+        <td class="px-4 py-3 text-xs">-</td>
+        <td class="px-4 py-3 text-xs">-</td>
+        <td class="px-4 py-3 text-xs">-</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
 
-<script src="/static/js/assets.js"></script>
+<script src="/static/js/assets.js?v=20261210e"></script>
 {% endblock %}

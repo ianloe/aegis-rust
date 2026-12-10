@@ -2,29 +2,65 @@
 {% block title %}Evidence &amp; Actions | Aegis{% endblock %}
 {% block page_title %}Evidence &amp; Actions{% endblock %}
 {% block content %}
-<div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm mb-6">
-  <h2 class="font-semibold text-slate-800 mb-3">Upload Evidence File or Link</h2>
-  <form id="evForm" class="grid grid-cols-1 md:grid-cols-4 gap-3 text-sm">
-    <input type="text" id="evTitle" required placeholder="Evidence Title" class="px-3 py-2 border rounded-md" />
-    <input type="url" id="evUrl" placeholder="URL (optional if uploading file)" class="px-3 py-2 border rounded-md" />
-    <input type="file" id="evFile" class="px-2 py-1.5 border rounded-md text-xs" />
-    <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium">Upload Evidence</button>
-  </form>
+<div id="evToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <!-- Evidence Store -->
+  <div class="space-y-6">
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-semibold text-slate-800">Upload Evidence / Link</h2>
+        <div class="flex gap-1 text-xs">
+          <button id="evModeFileBtn" type="button" class="px-2.5 py-1 rounded bg-slate-900 text-white">File</button>
+          <button id="evModeLinkBtn" type="button" class="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700">Link</button>
+        </div>
+      </div>
+      <form id="evForm" class="space-y-3 text-sm">
+        <select id="evAsset" class="w-full px-3 py-2 border border-slate-300 rounded-md"></select>
+        <input type="text" id="evTitle" required placeholder="Evidence Title" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+        <input type="file" id="evFile" class="w-full text-xs" />
+        <input type="url" id="evUrl" placeholder="External HTTPS URL" class="hidden w-full px-3 py-2 border border-slate-300 rounded-md" />
+        <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">+ Save Evidence</button>
+      </form>
+    </div>
+
+    <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+      <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Evidence Store</div>
+      <table class="w-full text-sm text-left">
+        <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+          <tr>
+            <th class="px-4 py-2.5">Title</th>
+            <th class="px-4 py-2.5">Type</th>
+            <th class="px-4 py-2.5">Resource</th>
+            <th class="px-4 py-2.5">Action</th>
+          </tr>
+        </thead>
+        <tbody id="evTable" class="divide-y divide-slate-100"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Action Tracker -->
+  <div class="space-y-6">
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+      <h2 class="font-semibold text-slate-800 mb-3">Create Governance Action</h2>
+      <form id="actForm" class="space-y-3 text-sm">
+        <select id="actAsset" class="w-full px-3 py-2 border border-slate-300 rounded-md"></select>
+        <input type="text" id="actTitle" required placeholder="Action Title" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+        <div class="grid grid-cols-2 gap-3">
+          <input type="date" id="actDue" required class="px-3 py-2 border border-slate-300 rounded-md" />
+          <input type="text" id="actDesc" placeholder="Details (optional)" class="px-3 py-2 border border-slate-300 rounded-md" />
+        </div>
+        <button type="submit" class="px-4 py-2 bg-emerald-700 text-white rounded-md text-xs font-medium hover:bg-emerald-800">+ Create Action</button>
+      </form>
+    </div>
+
+    <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+      <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Action Tracker</div>
+      <div id="actList" class="p-4 space-y-2 text-xs"></div>
+    </div>
+  </div>
 </div>
 
-<div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
-  <table class="w-full text-sm text-left">
-    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-      <tr>
-        <th class="px-4 py-2.5">Title</th>
-        <th class="px-4 py-2.5">Type</th>
-        <th class="px-4 py-2.5">Source / File</th>
-        <th class="px-4 py-2.5">Action</th>
-      </tr>
-    </thead>
-    <tbody id="evTable" class="divide-y divide-slate-100"></tbody>
-  </table>
-</div>
-
-<script src="/static/js/evidence.js"></script>
+<script src="/static/js/evidence.js?v=20261210e"></script>
 {% endblock %}

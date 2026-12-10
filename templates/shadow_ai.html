@@ -2,23 +2,110 @@
 {% block title %}Shadow AI | Aegis{% endblock %}
 {% block page_title %}Shadow AI{% endblock %}
 {% block content %}
-<div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
-  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Discovered Unregistered AI Services</div>
-  <table class="w-full text-sm text-left">
-    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-      <tr>
-        <th class="px-4 py-2.5">Provider / Domain</th>
-        <th class="px-4 py-2.5">Category</th>
-        <th class="px-4 py-2.5">Source</th>
-        <th class="px-4 py-2.5">Business Unit</th>
-        <th class="px-4 py-2.5">Requests</th>
-        <th class="px-4 py-2.5">Status</th>
-        <th class="px-4 py-2.5">Actions</th>
-      </tr>
-    </thead>
-    <tbody id="shadowTable" class="divide-y divide-slate-100"></tbody>
-  </table>
+<div id="shadowToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
+
+<div class="space-y-6">
+  <!-- 4 KPI Cards -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+      <div class="text-[11px] font-semibold uppercase text-slate-500">Open Candidates</div>
+      <div id="shKpiOpen" class="text-2xl font-bold text-amber-700 mt-1">0</div>
+    </div>
+    <div class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+      <div class="text-[11px] font-semibold uppercase text-slate-500">Observed Requests</div>
+      <div id="shKpiReqs" class="text-2xl font-bold text-slate-900 mt-1">0</div>
+    </div>
+    <div class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+      <div class="text-[11px] font-semibold uppercase text-slate-500">Data Uploaded (MB)</div>
+      <div id="shKpiBytes" class="text-2xl font-bold text-purple-700 mt-1">0.0</div>
+    </div>
+    <div class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+      <div class="text-[11px] font-semibold uppercase text-slate-500">Triaged</div>
+      <div id="shKpiTriaged" class="text-2xl font-bold text-emerald-700 mt-1">0</div>
+    </div>
+  </div>
+
+  <!-- AI Shadow Triage Brief -->
+  <div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="text-xs text-slate-600">AI Shadow Triage &amp; Exfiltration Brief (BYO-AI)</div>
+      <button id="shadowInsightBtn" type="button" class="px-3 py-1.5 text-xs bg-sky-700 text-white rounded-md hover:bg-sky-800">Generate Shadow AI Brief</button>
+    </div>
+    <div id="shadowInsightBox" class="hidden mt-3 p-3 rounded bg-slate-50 border border-slate-200 text-xs text-slate-700 whitespace-pre-wrap"></div>
+  </div>
+
+  <!-- Filters + Table -->
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <div class="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+      <div class="font-semibold text-sm text-slate-800">Discovered Unregistered AI Services</div>
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <input type="search" id="shSearch" placeholder="Search domain, provider, BU..." class="px-3 py-1.5 border border-slate-300 rounded-md w-48" />
+        <select id="shSourceFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
+          <option value="ALL">All Sources</option>
+          <option value="SASE">SASE</option>
+          <option value="DNS">DNS</option>
+          <option value="IDP">IDP</option>
+          <option value="CLOUD">CLOUD</option>
+          <option value="EXPENSE">EXPENSE</option>
+        </select>
+        <select id="shStatusFilter" class="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
+          <option value="ALL">All Statuses</option>
+          <option value="DETECTED">DETECTED</option>
+          <option value="UNDER_REVIEW">UNDER_REVIEW</option>
+          <option value="SANCTIONED">SANCTIONED</option>
+          <option value="BLOCKED">BLOCKED</option>
+          <option value="DISMISSED">DISMISSED</option>
+        </select>
+      </div>
+    </div>
+    <table class="w-full text-sm text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+        <tr>
+          <th class="px-4 py-2.5">Provider / Domain</th>
+          <th class="px-4 py-2.5">Source</th>
+          <th class="px-4 py-2.5">Business Unit</th>
+          <th class="px-4 py-2.5">Requests</th>
+          <th class="px-4 py-2.5">Uploaded (MB)</th>
+          <th class="px-4 py-2.5">Users</th>
+          <th class="px-4 py-2.5">Status</th>
+          <th class="px-4 py-2.5">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="shadowTable" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
+
+  <!-- Feed Integration & Simulator -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-2 text-xs">
+      <h2 class="font-semibold text-sm text-slate-800">SASE / DNS / IdP Feed Integration</h2>
+      <p class="text-slate-600">Forward aggregated AI domain telemetry to <code class="font-mono">POST /api/discovery/ingest</code> using a Bearer key with <code class="font-mono">discovery:ingest</code> scope.</p>
+      <pre class="bg-slate-900 text-slate-100 p-3 rounded overflow-x-auto text-[11px]">curl -X POST /api/discovery/ingest \
+  -H "Authorization: Bearer aegis_..." \
+  -H "Content-Type: application/json" \
+  -d '{"events":[{"domain":"chatgpt.com","source":"SASE","businessUnit":"Marketing","requestCount":120}]}'</pre>
+      <a href="/integrations" class="inline-block text-sky-700 hover:underline font-medium">Manage Telemetry Keys in API &amp; Integrations &rarr;</a>
+    </div>
+
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-3">
+      <h2 class="font-semibold text-sm text-slate-800">Simulate Network Discovery Event</h2>
+      <form id="shadowSimForm" class="space-y-3 text-sm">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
+          <input type="text" id="simDomain" value="chatgpt.com" required placeholder="Domain" class="px-3 py-2 border border-slate-300 rounded-md" />
+          <select id="simSource" class="px-3 py-2 border border-slate-300 rounded-md">
+            <option value="SASE">SASE / SWG</option>
+            <option value="DNS">DNS</option>
+            <option value="IDP">IdP / OAuth</option>
+            <option value="CLOUD">Cloud</option>
+            <option value="EXPENSE">Expense</option>
+          </select>
+          <input type="text" id="simBu" value="Marketing" required placeholder="Business Unit" class="px-3 py-2 border border-slate-300 rounded-md" />
+        </div>
+        <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">Send Test Discovery Event</button>
+      </form>
+    </div>
+  </div>
 </div>
 
-<script src="/static/js/shadow_ai.js"></script>
+<script src="/static/js/shadow_ai.js?v=20261210e"></script>
 {% endblock %}

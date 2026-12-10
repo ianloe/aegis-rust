@@ -2,11 +2,29 @@
 {% block title %}ROI &amp; Value | Aegis{% endblock %}
 {% block page_title %}ROI &amp; Value{% endblock %}
 {% block content %}
-<div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6" id="roiKpis"></div>
+<div id="roiToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
 
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+<!-- Controls Bar -->
+<div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm mb-6 flex flex-wrap items-center justify-between gap-3">
+  <div class="flex flex-wrap items-center gap-2 text-xs">
+    <select id="roiAssetFilter" class="px-3 py-1.5 border border-slate-300 rounded-md bg-white">
+      <option value="">All AI Assets (Portfolio)</option>
+    </select>
+    <div class="inline-flex rounded-md border border-slate-300 overflow-hidden">
+      <button id="roiSgdBtn" type="button" class="px-3 py-1.5 bg-slate-900 text-white font-medium">SGD</button>
+      <button id="roiUsdBtn" type="button" class="px-3 py-1.5 bg-white text-slate-700 hover:bg-slate-50 font-medium">USD</button>
+    </div>
+  </div>
+  <button id="toggleRoiFormsBtn" type="button" class="px-3 py-1.5 text-xs bg-sky-700 text-white rounded-md hover:bg-sky-800">+ Log Cost / Benefit</button>
+</div>
+
+<!-- 6 KPI Cards -->
+<div id="roiKpis" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 mb-6"></div>
+
+<!-- Cost & Benefit Forms -->
+<div id="roiFormsBox" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
   <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-3">Record Cost Item</h2>
+    <h2 class="font-semibold text-slate-800 mb-3">Log Cost Item</h2>
     <form id="costForm" class="space-y-3 text-sm">
       <div class="grid grid-cols-2 gap-3">
         <select id="cAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
@@ -15,21 +33,25 @@
           <option value="BUILD">BUILD</option>
           <option value="LICENCE">LICENCE</option>
           <option value="PEOPLE">PEOPLE</option>
+          <option value="CHANGE_MANAGEMENT">CHANGE_MANAGEMENT</option>
           <option value="GOVERNANCE">GOVERNANCE</option>
         </select>
       </div>
       <div class="grid grid-cols-3 gap-2">
-        <input type="number" step="0.01" id="cAmt" required placeholder="Amount" class="px-3 py-2 border rounded" />
-        <select id="cCur" class="px-3 py-2 border rounded"><option value="SGD">SGD</option><option value="USD">USD</option></select>
-        <input type="text" id="cQ" value="2026-Q4" class="px-3 py-2 border rounded" />
+        <input type="number" id="cAmt" required step="0.01" placeholder="Amount" class="px-3 py-2 border border-slate-300 rounded-md" />
+        <select id="cCur" class="px-3 py-2 border border-slate-300 rounded-md">
+          <option value="SGD">SGD</option>
+          <option value="USD">USD</option>
+        </select>
+        <input type="text" id="cQtr" value="2026-Q4" class="px-3 py-2 border border-slate-300 rounded-md" />
       </div>
-      <input type="text" id="cDesc" required placeholder="Description" class="w-full px-3 py-2 border rounded" />
+      <input type="text" id="cDesc" required placeholder="Cost description" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
       <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium">+ Add Cost</button>
     </form>
   </div>
 
   <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-3">Record Benefit Item</h2>
+    <h2 class="font-semibold text-slate-800 mb-3">Log Benefit Item</h2>
     <form id="benefitForm" class="space-y-3 text-sm">
       <div class="grid grid-cols-2 gap-3">
         <select id="bAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
@@ -40,26 +62,56 @@
         </select>
       </div>
       <div class="grid grid-cols-3 gap-2">
-        <input type="number" step="0.01" id="bAmt" required placeholder="Actual Amount" class="px-3 py-2 border rounded" />
-        <select id="bCur" class="px-3 py-2 border rounded"><option value="SGD">SGD</option><option value="USD">USD</option></select>
-        <input type="text" id="bQ" value="2026-Q4" class="px-3 py-2 border rounded" />
+        <input type="number" id="bPlanned" step="0.01" placeholder="Planned Amount" class="px-3 py-2 border border-slate-300 rounded-md" />
+        <input type="number" id="bAmt" required step="0.01" placeholder="Actual Amount" class="px-3 py-2 border border-slate-300 rounded-md" />
+        <input type="text" id="bQtr" value="2026-Q4" class="px-3 py-2 border border-slate-300 rounded-md" />
       </div>
-      <input type="text" id="bDesc" required placeholder="Description" class="w-full px-3 py-2 border rounded" />
+      <input type="text" id="bDesc" required placeholder="Benefit description" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="text" id="bNote" placeholder="Methodology / source evidence note" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
       <button type="submit" class="px-4 py-2 bg-emerald-700 text-white rounded-md text-xs font-medium">+ Add Benefit</button>
     </form>
   </div>
 </div>
 
+<!-- Per-Asset Breakdown -->
+<div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto mb-6">
+  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Per-Asset Return &amp; Value-at-Risk Breakdown</div>
+  <table class="w-full text-xs text-left">
+    <thead class="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-2.5">Asset</th>
+        <th class="px-4 py-2.5">Total Cost (TCO)</th>
+        <th class="px-4 py-2.5">Measured Benefit</th>
+        <th class="px-4 py-2.5">Est / Assumed</th>
+        <th class="px-4 py-2.5">Headline ROI</th>
+      </tr>
+    </thead>
+    <tbody id="roiAssetTable" class="divide-y divide-slate-100"></tbody>
+  </table>
+</div>
+
+<!-- Cost & Benefit Ledgers -->
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
   <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
-    <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Costs</div>
-    <table class="w-full text-sm text-left"><tbody id="costsTable" class="divide-y divide-slate-100"></tbody></table>
+    <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Cost Ledger</div>
+    <table class="w-full text-xs text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
+        <tr><th class="px-4 py-2">Quarter</th><th class="px-4 py-2">Description</th><th class="px-4 py-2">Amount</th></tr>
+      </thead>
+      <tbody id="costsTable" class="divide-y divide-slate-100"></tbody>
+    </table>
   </div>
+
   <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
-    <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Benefits</div>
-    <table class="w-full text-sm text-left"><tbody id="benefitsTable" class="divide-y divide-slate-100"></tbody></table>
+    <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Benefit Realisation Ledger</div>
+    <table class="w-full text-xs text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
+        <tr><th class="px-4 py-2">Quarter</th><th class="px-4 py-2">Description</th><th class="px-4 py-2">Confidence</th><th class="px-4 py-2">Amount</th></tr>
+      </thead>
+      <tbody id="benefitsTable" class="divide-y divide-slate-100"></tbody>
+    </table>
   </div>
 </div>
 
-<script src="/static/js/roi.js"></script>
+<script src="/static/js/roi.js?v=20261210e"></script>
 {% endblock %}

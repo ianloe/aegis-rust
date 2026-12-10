@@ -2,43 +2,148 @@
 {% block title %}Risk &amp; Controls | Aegis{% endblock %}
 {% block page_title %}Risk &amp; Controls{% endblock %}
 {% block content %}
-<div class="flex justify-end gap-2 mb-4">
+<div id="risksToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
+
+<!-- Tab Bar + Export -->
+<div class="flex flex-wrap items-center justify-between gap-3 mb-6 border-b border-slate-200 pb-3">
+  <div class="flex flex-wrap gap-2">
+    <button id="tabRisksRegBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-slate-900 text-white">Risk Register &amp; 5x5 Heatmap</button>
+    <button id="tabRisksCtrlBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Control Library</button>
+    <button id="tabRisksCrossBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Framework Crosswalk</button>
+    <button id="tabRisksIncBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Incidents &amp; Near Misses</button>
+  </div>
   <a href="/api/risks/export" class="px-3 py-1.5 text-xs border border-slate-300 bg-white rounded hover:bg-slate-50">Export Risks CSV</a>
 </div>
 
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-  <!-- Create Risk -->
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-3">Log New Risk</h2>
-    <form id="riskForm" class="space-y-3 text-sm">
-      <div class="grid grid-cols-2 gap-3">
-        <select id="rAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
-        <select id="rCat" class="px-3 py-2 border border-slate-300 rounded-md">
-          <option value="OPERATIONAL">OPERATIONAL</option>
-          <option value="SECURITY">SECURITY</option>
-          <option value="PRIVACY">PRIVACY</option>
-          <option value="SAFETY">SAFETY</option>
-          <option value="REGULATORY">REGULATORY</option>
-          <option value="BIAS_FAIRNESS">BIAS_FAIRNESS</option>
-          <option value="MODEL_DRIFT">MODEL_DRIFT</option>
-        </select>
+<!-- Tab 1: Risk Register & 5x5 Heatmap -->
+<div id="panelRisksReg" class="space-y-6">
+  <div id="riskBreachBanner" class="hidden p-3 rounded border border-red-300 bg-red-50 text-xs text-red-900 font-medium"></div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <!-- 5x5 Heatmap -->
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-semibold text-sm text-slate-800">5x5 Risk Heat Map</h2>
+        <div class="flex items-center gap-2 text-xs">
+          <select id="heatmapMode" class="px-2 py-1 border border-slate-300 rounded bg-white">
+            <option value="RESIDUAL">Residual Risk</option>
+            <option value="INHERENT">Inherent Risk</option>
+          </select>
+          <button id="clearCellFilterBtn" type="button" class="hidden px-2 py-1 border border-slate-300 rounded bg-slate-50">Clear Cell Filter</button>
+        </div>
       </div>
-      <input type="text" id="rTitle" required placeholder="Risk Title" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
-      <div class="grid grid-cols-4 gap-2 text-xs">
-        <div><label>Inh L (1-5)</label><input type="number" id="rInhL" min="1" max="5" value="4" class="w-full px-2 py-1 border rounded" /></div>
-        <div><label>Inh I (1-5)</label><input type="number" id="rInhI" min="1" max="5" value="4" class="w-full px-2 py-1 border rounded" /></div>
-        <div><label>Res L (1-5)</label><input type="number" id="rResL" min="1" max="5" value="3" class="w-full px-2 py-1 border rounded" /></div>
-        <div><label>Res I (1-5)</label><input type="number" id="rResI" min="1" max="5" value="3" class="w-full px-2 py-1 border rounded" /></div>
-      </div>
-      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium">+ Add Risk</button>
-    </form>
+      <div id="riskHeatmapGrid" class="grid grid-cols-5 gap-1.5 text-center text-xs"></div>
+    </div>
+
+    <!-- Log Risk Form -->
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+      <h2 class="font-semibold text-slate-800 mb-3">Log New Risk</h2>
+      <form id="riskForm" class="space-y-3 text-sm">
+        <div class="grid grid-cols-2 gap-3">
+          <select id="rAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+          <select id="rCat" class="px-3 py-2 border border-slate-300 rounded-md">
+            <option value="OPERATIONAL">OPERATIONAL</option>
+            <option value="SECURITY">SECURITY</option>
+            <option value="PRIVACY">PRIVACY</option>
+            <option value="SAFETY">SAFETY</option>
+            <option value="REGULATORY">REGULATORY</option>
+            <option value="BIAS_FAIRNESS">BIAS_FAIRNESS</option>
+            <option value="MODEL_DRIFT">MODEL_DRIFT</option>
+            <option value="THIRD_PARTY">THIRD_PARTY</option>
+            <option value="REPUTATIONAL">REPUTATIONAL</option>
+          </select>
+        </div>
+        <input type="text" id="rTitle" required placeholder="Risk Title" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+        <div class="grid grid-cols-4 gap-2 text-xs">
+          <div><label>Inh L (1-5)</label><input type="number" id="rInhL" min="1" max="5" value="4" class="w-full px-2 py-1 border rounded" /></div>
+          <div><label>Inh I (1-5)</label><input type="number" id="rInhI" min="1" max="5" value="4" class="w-full px-2 py-1 border rounded" /></div>
+          <div><label>Res L (1-5)</label><input type="number" id="rResL" min="1" max="5" value="3" class="w-full px-2 py-1 border rounded" /></div>
+          <div><label>Res I (1-5)</label><input type="number" id="rResI" min="1" max="5" value="3" class="w-full px-2 py-1 border rounded" /></div>
+        </div>
+        <div class="grid grid-cols-2 gap-3 text-xs">
+          <input type="number" id="rExposure" step="100" placeholder="Financial Exposure (optional)" class="px-3 py-2 border border-slate-300 rounded-md" />
+          <select id="rTreatment" class="px-3 py-2 border border-slate-300 rounded-md">
+            <option value="MITIGATE">Treatment: MITIGATE</option>
+            <option value="ACCEPT">Treatment: ACCEPT</option>
+            <option value="TRANSFER">Treatment: TRANSFER</option>
+            <option value="AVOID">Treatment: AVOID</option>
+          </select>
+        </div>
+        <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium">+ Add Risk</button>
+      </form>
+    </div>
   </div>
 
-  <!-- Log Incident -->
+  <!-- Risk Register Table -->
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Risk Register</div>
+    <table class="w-full text-sm text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+        <tr>
+          <th class="px-4 py-2.5">Code</th>
+          <th class="px-4 py-2.5">Asset</th>
+          <th class="px-4 py-2.5">Title</th>
+          <th class="px-4 py-2.5">Category</th>
+          <th class="px-4 py-2.5">Inherent</th>
+          <th class="px-4 py-2.5">Residual</th>
+          <th class="px-4 py-2.5">Appetite</th>
+          <th class="px-4 py-2.5">Status</th>
+        </tr>
+      </thead>
+      <tbody id="risksTable" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Tab 2: Control Library -->
+<div id="panelRisksCtrl" class="hidden space-y-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">Add Governance Control</h2>
+    <form id="ctrlForm" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
+      <input type="text" id="ctrlCode" required placeholder="Control Code (e.g. CTRL-01)" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="text" id="ctrlTitle" required placeholder="Control Title" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <select id="ctrlType" class="px-3 py-2 border border-slate-300 rounded-md">
+        <option value="PREVENTIVE">PREVENTIVE</option>
+        <option value="DETECTIVE">DETECTIVE</option>
+        <option value="CORRECTIVE">CORRECTIVE</option>
+      </select>
+      <input type="text" id="ctrlDesc" placeholder="Control description" class="px-3 py-2 border border-slate-300 rounded-md md:col-span-2" />
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium">+ Add Control</button>
+    </form>
+  </div>
+  <div id="controlsList" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+</div>
+
+<!-- Tab 3: Framework Crosswalk -->
+<div id="panelRisksCross" class="hidden space-y-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">Add Control-to-Framework Crosswalk Mapping</h2>
+    <form id="mapForm" class="grid grid-cols-1 md:grid-cols-4 gap-3 text-sm">
+      <select id="mapCtrl" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+      <select id="mapReq" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+      <select id="mapCov" class="px-3 py-2 border border-slate-300 rounded-md">
+        <option value="FULL">FULL</option>
+        <option value="PARTIAL">PARTIAL</option>
+      </select>
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium">+ Map Control</button>
+    </form>
+  </div>
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <table class="w-full text-xs text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
+        <tr><th class="px-4 py-2.5">Control</th><th class="px-4 py-2.5">Requirement ID</th><th class="px-4 py-2.5">Coverage</th><th class="px-4 py-2.5">Effectiveness</th><th class="px-4 py-2.5">Action</th></tr>
+      </thead>
+      <tbody id="mappingsTable" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Tab 4: Incidents & Near Misses -->
+<div id="panelRisksInc" class="hidden space-y-6">
   <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
     <h2 class="font-semibold text-slate-800 mb-3">Log Incident / Near Miss</h2>
     <form id="incForm" class="space-y-3 text-sm">
-      <div class="grid grid-cols-2 gap-3">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <select id="iAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
         <select id="iSev" class="px-3 py-2 border border-slate-300 rounded-md">
           <option value="MEDIUM">MEDIUM</option>
@@ -48,46 +153,33 @@
         </select>
       </div>
       <input type="text" id="iTitle" required placeholder="Incident Title" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <input type="text" id="iRoot" placeholder="Root Cause (optional)" class="px-3 py-2 border border-slate-300 rounded-md" />
+        <label class="flex items-center gap-2 text-xs font-medium text-slate-700 px-2">
+          <input type="checkbox" id="iNearMiss" />
+          <span>Near Miss (no external impact)</span>
+        </label>
+      </div>
       <button type="submit" class="px-4 py-2 bg-amber-700 text-white rounded-md text-xs font-medium">+ Log Incident</button>
     </form>
   </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Incidents &amp; Near Misses</div>
+    <table class="w-full text-sm text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+        <tr>
+          <th class="px-4 py-2.5">Code</th>
+          <th class="px-4 py-2.5">Asset</th>
+          <th class="px-4 py-2.5">Title</th>
+          <th class="px-4 py-2.5">Severity</th>
+          <th class="px-4 py-2.5">Status</th>
+        </tr>
+      </thead>
+      <tbody id="incidentsTable" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
 </div>
 
-<!-- Risk Register Table -->
-<div class="bg-white rounded-lg border border-slate-200 shadow-sm mb-6 overflow-x-auto">
-  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Risk Register</div>
-  <table class="w-full text-sm text-left">
-    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-      <tr>
-        <th class="px-4 py-2.5">Code</th>
-        <th class="px-4 py-2.5">Asset</th>
-        <th class="px-4 py-2.5">Title</th>
-        <th class="px-4 py-2.5">Category</th>
-        <th class="px-4 py-2.5">Residual Score</th>
-        <th class="px-4 py-2.5">Appetite</th>
-        <th class="px-4 py-2.5">Status</th>
-      </tr>
-    </thead>
-    <tbody id="risksTable" class="divide-y divide-slate-100"></tbody>
-  </table>
-</div>
-
-<!-- Incidents Table -->
-<div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
-  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Incidents &amp; Near Misses</div>
-  <table class="w-full text-sm text-left">
-    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-      <tr>
-        <th class="px-4 py-2.5">Code</th>
-        <th class="px-4 py-2.5">Asset</th>
-        <th class="px-4 py-2.5">Title</th>
-        <th class="px-4 py-2.5">Severity</th>
-        <th class="px-4 py-2.5">Status</th>
-      </tr>
-    </thead>
-    <tbody id="incidentsTable" class="divide-y divide-slate-100"></tbody>
-  </table>
-</div>
-
-<script src="/static/js/risks.js"></script>
+<script src="/static/js/risks.js?v=20261210e"></script>
 {% endblock %}

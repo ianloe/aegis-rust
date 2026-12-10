@@ -161,7 +161,6 @@ struct AssetRowView {
     asset_type: String,
     lifecycle_stage: String,
     autonomy_level: String,
-    runtime_gate_status: String,
 }
 
 #[derive(Template)]
@@ -179,10 +178,10 @@ pub async fn assets_page(State(state): State<AppState>, jar: CookieJar) -> Respo
         Err(redir) => return redir,
     };
 
-    let rows: Vec<(String, String, String, String, String, String, String)> = sqlx::query_as(
+    let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
         r#"
         SELECT id, "assetCode", name, "assetType"::text, "lifecycleStage"::text,
-               "autonomyLevel"::text, "runtimeGateStatus"::text
+               "autonomyLevel"::text
         FROM "AIAsset"
         ORDER BY "assetCode" ASC
         "#,
@@ -200,7 +199,6 @@ pub async fn assets_page(State(state): State<AppState>, jar: CookieJar) -> Respo
             asset_type: r.3,
             lifecycle_stage: r.4,
             autonomy_level: r.5,
-            runtime_gate_status: r.6,
         })
         .collect();
 

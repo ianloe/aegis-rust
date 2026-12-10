@@ -2,39 +2,85 @@
 {% block title %}My Governance Queue | Aegis{% endblock %}
 {% block page_title %}My Governance Queue{% endblock %}
 {% block content %}
-<div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm mb-6">
-  <h2 class="font-semibold text-slate-800 mb-3">Request Stage-Gate Promotion</h2>
-  <form id="gateForm" class="grid grid-cols-1 md:grid-cols-4 gap-3 text-sm">
-    <select id="gAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
-    <select id="gStage" class="px-3 py-2 border border-slate-300 rounded-md">
-      <option value="PILOT">PILOT</option>
-      <option value="PRODUCTION">PRODUCTION</option>
-      <option value="RETIRED">RETIRED</option>
-    </select>
-    <select id="gAut" class="px-3 py-2 border border-slate-300 rounded-md">
-      <option value="HUMAN_IN_THE_LOOP">HUMAN_IN_THE_LOOP</option>
-      <option value="HUMAN_ON_THE_LOOP">HUMAN_ON_THE_LOOP</option>
-      <option value="AUTONOMOUS">AUTONOMOUS</option>
-    </select>
-    <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium">Submit Gate Request</button>
-  </form>
+<div id="queueToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
+
+<div class="space-y-6">
+  <!-- 5-Card KPI Strip -->
+  <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+    <div class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+      <div class="text-[11px] font-semibold uppercase text-slate-500">Pending Stage-Gates</div>
+      <div id="qKpiGates" class="text-2xl font-bold text-sky-700 mt-1">0</div>
+    </div>
+    <div class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+      <div class="text-[11px] font-semibold uppercase text-slate-500">My Open Actions</div>
+      <div id="qKpiActions" class="text-2xl font-bold text-amber-700 mt-1">0</div>
+    </div>
+    <div class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+      <div class="text-[11px] font-semibold uppercase text-slate-500">AAEF Sign-Offs Due</div>
+      <div id="qKpiAaef" class="text-2xl font-bold text-indigo-700 mt-1">0</div>
+    </div>
+    <div class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+      <div class="text-[11px] font-semibold uppercase text-slate-500">Overdue Risk Reviews</div>
+      <div id="qKpiRisks" class="text-2xl font-bold text-red-700 mt-1">0</div>
+    </div>
+    <div class="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+      <div class="text-[11px] font-semibold uppercase text-slate-500">Lapsed Role Reviews</div>
+      <div id="qKpiRoles" class="text-2xl font-bold text-slate-800 mt-1">0</div>
+    </div>
+  </div>
+
+  <!-- Stage-Gate Approvals -->
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="font-semibold text-slate-800">Lifecycle Stage-Gate Approvals</h2>
+        <p class="text-xs text-slate-500">Review automated readiness checks and approve or reject lifecycle/autonomy promotions.</p>
+      </div>
+    </div>
+
+    <form id="gateForm" class="grid grid-cols-1 md:grid-cols-4 gap-3 text-sm pt-2 border-t border-slate-100">
+      <select id="gAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+      <select id="gStage" class="px-3 py-2 border border-slate-300 rounded-md">
+        <option value="PILOT">PILOT</option>
+        <option value="PRODUCTION">PRODUCTION</option>
+        <option value="RETIRED">RETIRED</option>
+      </select>
+      <select id="gAut" class="px-3 py-2 border border-slate-300 rounded-md">
+        <option value="ASSISTIVE">ASSISTIVE</option>
+        <option value="HUMAN_IN_THE_LOOP">HUMAN_IN_THE_LOOP</option>
+        <option value="HUMAN_ON_THE_LOOP">HUMAN_ON_THE_LOOP</option>
+        <option value="AUTONOMOUS">AUTONOMOUS</option>
+      </select>
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">Request Stage-Gate</button>
+    </form>
+
+    <div id="gatesCards" class="space-y-3 text-xs"></div>
+  </div>
+
+  <!-- Open Actions & Pending AAEF Sign-Offs -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-3">
+      <h2 class="font-semibold text-slate-800 text-sm">My Open Actions</h2>
+      <div id="qActionsList" class="space-y-2 text-xs"></div>
+    </div>
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-3">
+      <h2 class="font-semibold text-slate-800 text-sm">Pending AAEF Sign-Offs</h2>
+      <div id="qAaefList" class="space-y-2 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- Overdue Risk Reviews & Lapsed Role Reviews -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-3">
+      <h2 class="font-semibold text-slate-800 text-sm">Overdue Risk Reviews</h2>
+      <div id="qRisksList" class="space-y-2 text-xs"></div>
+    </div>
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-3">
+      <h2 class="font-semibold text-slate-800 text-sm">Assets with Incomplete / Lapsed Roles</h2>
+      <div id="qRolesList" class="space-y-2 text-xs"></div>
+    </div>
+  </div>
 </div>
 
-<div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
-  <table class="w-full text-sm text-left">
-    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-      <tr>
-        <th class="px-4 py-2.5">Asset</th>
-        <th class="px-4 py-2.5">Target Stage</th>
-        <th class="px-4 py-2.5">Target Autonomy</th>
-        <th class="px-4 py-2.5">Readiness</th>
-        <th class="px-4 py-2.5">Status</th>
-        <th class="px-4 py-2.5">Actions</th>
-      </tr>
-    </thead>
-    <tbody id="gatesTable" class="divide-y divide-slate-100"></tbody>
-  </table>
-</div>
-
-<script src="/static/js/queue.js"></script>
+<script src="/static/js/queue.js?v=20261210e"></script>
 {% endblock %}

@@ -2,19 +2,30 @@
 {% block title %}Vendor Due Diligence | Aegis{% endblock %}
 {% block page_title %}Vendor Due Diligence{% endblock %}
 {% block content %}
+<div id="vendorsToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
+
 <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm mb-6">
-  <h2 class="font-semibold text-slate-800 mb-3">Record / Update Vendor Assessment</h2>
-  <form id="vendorForm" class="grid grid-cols-1 md:grid-cols-5 gap-3 text-sm">
+  <h2 class="font-semibold text-slate-800 mb-3">Vendor &amp; Third-Party AI Due Diligence Assessment</h2>
+  <form id="vendorForm" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
     <select id="vAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
-    <input type="text" id="vName" required placeholder="Vendor Name" class="px-3 py-2 border rounded-md" />
-    <input type="text" id="vRes" required placeholder="Data Residency (e.g. SG)" class="px-3 py-2 border rounded-md" />
-    <select id="vStatus" class="px-3 py-2 border rounded-md">
+    <input type="text" id="vName" required placeholder="Vendor Name (e.g. OpenAI, Anthropic)" class="px-3 py-2 border border-slate-300 rounded-md" />
+    <input type="text" id="vModel" placeholder="Model / Product Name" class="px-3 py-2 border border-slate-300 rounded-md" />
+    <input type="text" id="vRes" required placeholder="Data Residency (e.g. Singapore / US)" class="px-3 py-2 border border-slate-300 rounded-md" />
+    <input type="url" id="vModelCard" placeholder="Model Card / Docs URL (https://...)" class="px-3 py-2 border border-slate-300 rounded-md" />
+    <input type="date" id="vRenewal" title="Contract Renewal Date" class="px-3 py-2 border border-slate-300 rounded-md" />
+    <select id="vStatus" class="px-3 py-2 border border-slate-300 rounded-md">
       <option value="APPROVED">APPROVED</option>
+      <option value="UNDER_REVIEW">UNDER_REVIEW</option>
       <option value="CONDITIONAL">CONDITIONAL</option>
-      <option value="PENDING">PENDING</option>
       <option value="REJECTED">REJECTED</option>
     </select>
-    <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium">Save Review</button>
+    <input type="text" id="vSubs" placeholder="Sub-processors (comma-separated)" class="px-3 py-2 border border-slate-300 rounded-md" />
+    <label class="flex items-center gap-2 text-xs font-medium text-slate-700 px-2">
+      <input type="checkbox" id="vZdr" />
+      <span>Contractual Zero Data Retention (ZDR)</span>
+    </label>
+    <input type="text" id="vExit" placeholder="Exit &amp; Portability Plan" class="px-3 py-2 border border-slate-300 rounded-md md:col-span-2" />
+    <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">Save Assessment</button>
   </form>
 </div>
 
@@ -23,15 +34,17 @@
     <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
       <tr>
         <th class="px-4 py-2.5">Asset</th>
-        <th class="px-4 py-2.5">Vendor</th>
+        <th class="px-4 py-2.5">Vendor / Model</th>
         <th class="px-4 py-2.5">Residency</th>
-        <th class="px-4 py-2.5">ZDR</th>
+        <th class="px-4 py-2.5">Zero Data Retention</th>
+        <th class="px-4 py-2.5">Renewal</th>
         <th class="px-4 py-2.5">Status</th>
+        <th class="px-4 py-2.5">Action</th>
       </tr>
     </thead>
     <tbody id="vendorsTable" class="divide-y divide-slate-100"></tbody>
   </table>
 </div>
 
-<script src="/static/js/vendors.js"></script>
+<script src="/static/js/vendors.js?v=20261210e"></script>
 {% endblock %}
