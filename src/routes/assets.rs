@@ -660,6 +660,7 @@ pub async fn get_asset_gate(
         session_token,
         Permission::AssetsRead,
         Some(&asset_code),
+        "gate:read",
     )
     .await?;
 

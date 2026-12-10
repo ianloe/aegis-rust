@@ -15,7 +15,8 @@ use crate::{
     auth::{
         session::{SESSION_COOKIE_NAME, require_api_session},
         telemetry_key::{
-            authenticate_telemetry_or_session, hash_telemetry_token, is_asset_allowed_for_key,
+            ALL_TELEMETRY_SCOPES, DEFAULT_TELEMETRY_SCOPES, authenticate_telemetry_or_session,
+            hash_telemetry_token, is_asset_allowed_for_key,
         },
     },
     error::{AppError, AppResult},
@@ -50,13 +51,14 @@ pub async fn list_telemetry_keys(
         String,
         bool,
         Vec<String>,
+        Vec<String>,
         Option<DateTime<Utc>>,
         Option<f64>,
         Option<DateTime<Utc>>,
         DateTime<Utc>,
     )> = sqlx::query_as(
         r#"
-        SELECT id, name, "keyPrefix", "isActive", "allowedAssetCodes",
+        SELECT id, name, "keyPrefix", "isActive", "allowedAssetCodes", "scopes",
                "expiresAt", "maxBenefitAmount", "lastUsedAt", "createdAt"
         FROM "TelemetryApiKey"
         ORDER BY "createdAt" DESC
@@ -74,10 +76,11 @@ pub async fn list_telemetry_keys(
                 "keyPrefix": r.2,
                 "isActive": r.3,
                 "allowedAssetCodes": r.4,
-                "expiresAt": r.5,
-                "maxBenefitAmount": r.6,
-                "lastUsedAt": r.7,
-                "createdAt": r.8,
+                "scopes": r.5,
+                "expiresAt": r.6,
+                "maxBenefitAmount": r.7,
+                "lastUsedAt": r.8,
+                "createdAt": r.9,
             })
         })
         .collect();
@@ -90,6 +93,8 @@ pub async fn list_telemetry_keys(
 pub struct CreateTelemetryKeyBody {
     pub name: String,
     pub allowed_asset_codes: Option<Vec<String>>,
+    pub allow_all_assets: Option<bool>,
+    pub scopes: Option<Vec<String>>,
     pub max_benefit_amount: Option<f64>,
     pub expires_in_days: Option<i64>,
 }
@@ -108,15 +113,61 @@ pub async fn create_telemetry_key(
     )
     .await?;
 
+    let raw_allowed = body.allowed_asset_codes.ok_or_else(|| {
+        AppError::BadRequest(
+            "allowedAssetCodes must be a non-empty list of asset codes.".to_string(),
+        )
+    })?;
+    let allowed: Vec<String> = raw_allowed
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if allowed.is_empty() {
+        return Err(AppError::BadRequest(
+            "allowedAssetCodes must be a non-empty list of asset codes.".to_string(),
+        ));
+    }
+    let has_wildcard = allowed.iter().any(|c| c == "*");
+    if has_wildcard && body.allow_all_assets != Some(true) {
+        return Err(AppError::BadRequest(
+            "Wildcard '*' in allowedAssetCodes requires allowAllAssets: true.".to_string(),
+        ));
+    }
+
+    let scopes: Vec<String> = match body.scopes {
+        Some(raw_scopes) => {
+            let cleaned: Vec<String> = raw_scopes
+                .into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if cleaned.is_empty() {
+                return Err(AppError::BadRequest(
+                    "scopes must not be empty when specified.".to_string(),
+                ));
+            }
+            for s in &cleaned {
+                if !ALL_TELEMETRY_SCOPES.contains(&s.as_str()) {
+                    return Err(AppError::BadRequest(format!(
+                        "Invalid telemetry key scope \"{s}\"."
+                    )));
+                }
+            }
+            cleaned
+        }
+        None => DEFAULT_TELEMETRY_SCOPES
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
+    };
+
     let mut rand_bytes = [0u8; 24];
     rand::thread_rng().fill_bytes(&mut rand_bytes);
     let raw_key = format!("aegis_{}", hex::encode(rand_bytes));
     let key_prefix = raw_key.chars().take(12).collect::<String>();
     let key_hash = hash_telemetry_token(&raw_key);
     let id = uuid::Uuid::new_v4().to_string();
-    let allowed = body
-        .allowed_asset_codes
-        .unwrap_or_else(|| vec!["*".to_string()]);
     let expires_at = body
         .expires_in_days
         .map(|d| Utc::now() + chrono::Duration::days(d));
@@ -126,8 +177,8 @@ pub async fn create_telemetry_key(
     sqlx::query(
         r#"
         INSERT INTO "TelemetryApiKey"
-          (id, name, "keyPrefix", "keyHash", "isActive", "allowedAssetCodes", "expiresAt", "maxBenefitAmount", "createdById", "createdAt")
-        VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8, NOW())
+          (id, name, "keyPrefix", "keyHash", "isActive", "allowedAssetCodes", "scopes", "expiresAt", "maxBenefitAmount", "createdById", "createdAt")
+        VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8, $9, NOW())
         "#,
     )
     .bind(&id)
@@ -135,6 +186,7 @@ pub async fn create_telemetry_key(
     .bind(&key_prefix)
     .bind(&key_hash)
     .bind(&allowed)
+    .bind(&scopes)
     .bind(expires_at)
     .bind(body.max_benefit_amount)
     .bind(&session.id)
@@ -150,9 +202,13 @@ pub async fn create_telemetry_key(
             entity_type: "TELEMETRY_API_KEY".to_string(),
             entity_id: id.clone(),
             before_state: None,
-            after_state: Some(
-                json!({ "name": key_name, "keyPrefix": key_prefix, "allowedAssetCodes": allowed }),
-            ),
+            after_state: Some(json!({
+                "name": key_name,
+                "keyPrefix": key_prefix,
+                "allowedAssetCodes": allowed,
+                "allowAllAssets": has_wildcard,
+                "scopes": scopes,
+            })),
         },
     )
     .await?;
@@ -312,8 +368,20 @@ pub async fn ingest_telemetry(
         session_token,
         Permission::AdminConfig,
         Some(&body.asset_code),
+        "telemetry:ingest",
     )
     .await?;
+    if let Some(ref kid) = auth.key_id {
+        let rl = state
+            .rate_limiter
+            .check(&format!("telemetry-key:{kid}"), 600, 60_000);
+        if !rl.allowed {
+            return Err(AppError::RateLimited {
+                message: "Telemetry key rate limit exceeded.".to_string(),
+                retry_after_seconds: rl.retry_after_seconds,
+            });
+        }
+    }
 
     let asset: Option<(String, String, String, Option<String>, Option<f64>, String)> =
         sqlx::query_as(
@@ -481,8 +549,20 @@ pub async fn ingest_pydantic(
         session_token,
         Permission::AdminConfig,
         q.asset_code.as_deref(),
+        "telemetry:pydantic",
     )
     .await?;
+    if let Some(ref kid) = auth.key_id {
+        let rl = state
+            .rate_limiter
+            .check(&format!("telemetry-key:{kid}"), 600, 60_000);
+        if !rl.allowed {
+            return Err(AppError::RateLimited {
+                message: "Telemetry key rate limit exceeded.".to_string(),
+                retry_after_seconds: rl.retry_after_seconds,
+            });
+        }
+    }
 
     let events = normalize_pydantic_telemetry(&raw_body, q.asset_code.as_deref());
     if events.is_empty() {
@@ -623,8 +703,20 @@ pub async fn ingest_mcp_a2a(
         session_token,
         Permission::AdminConfig,
         Some(&body.asset_code),
+        "telemetry:mcp_a2a",
     )
     .await?;
+    if let Some(ref kid) = auth.key_id {
+        let rl = state
+            .rate_limiter
+            .check(&format!("telemetry-key:{kid}"), 600, 60_000);
+        if !rl.allowed {
+            return Err(AppError::RateLimited {
+                message: "Telemetry key rate limit exceeded.".to_string(),
+                retry_after_seconds: rl.retry_after_seconds,
+            });
+        }
+    }
 
     let protocol = ProtocolType::from_str_opt(&body.protocol)
         .ok_or_else(|| AppError::BadRequest("protocol must be MCP or A2A.".to_string()))?;

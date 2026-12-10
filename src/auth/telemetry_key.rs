@@ -4,12 +4,22 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 use crate::{
-    auth::session::resolve_session_from_token,
+    auth::{rate_limit::get_client_ip, session::resolve_session_from_token},
     config::AppConfig,
     error::{AppError, AppResult},
     models::RoleCode,
     rbac::{Permission, has_permission},
 };
+
+pub const ALL_TELEMETRY_SCOPES: &[&str] = &[
+    "telemetry:ingest",
+    "telemetry:pydantic",
+    "telemetry:mcp_a2a",
+    "discovery:ingest",
+    "gate:read",
+];
+
+pub const DEFAULT_TELEMETRY_SCOPES: &[&str] = &["telemetry:ingest", "gate:read"];
 
 pub fn hash_telemetry_token(raw: &str) -> String {
     let mut hasher = Sha256::new();
@@ -45,6 +55,7 @@ pub async fn authenticate_telemetry_or_session(
     session_token: Option<&str>,
     session_permission: Permission,
     asset_code: Option<&str>,
+    required_scope: &str,
 ) -> AppResult<TelemetryAuthResult> {
     if let Some(auth_val) = headers.get("authorization").and_then(|v| v.to_str().ok())
         && let Some(raw_token) = auth_val.strip_prefix("Bearer ")
@@ -62,13 +73,14 @@ pub async fn authenticate_telemetry_or_session(
                 String,
                 bool,
                 Vec<String>,
+                Vec<String>,
                 Option<DateTime<Utc>>,
                 Option<f64>,
                 String,
             ),
         >(
             r#"
-                SELECT k.id, k."keyPrefix", k."isActive", k."allowedAssetCodes",
+                SELECT k.id, k."keyPrefix", k."isActive", k."allowedAssetCodes", k."scopes",
                        k."expiresAt", k."maxBenefitAmount", u.id
                 FROM "TelemetryApiKey" k
                 JOIN "User" u ON u.id = k."createdById"
@@ -84,6 +96,7 @@ pub async fn authenticate_telemetry_or_session(
             key_prefix,
             is_active,
             allowed_asset_codes,
+            scopes,
             expires_at,
             max_benefit_amount,
             created_by_id,
@@ -100,6 +113,12 @@ pub async fn authenticate_telemetry_or_session(
             ));
         }
 
+        if !scopes.iter().any(|s| s == required_scope) {
+            return Err(AppError::Forbidden(format!(
+                "Telemetry API key lacks required scope \"{required_scope}\"."
+            )));
+        }
+
         if let Some(code) = asset_code
             && !is_asset_allowed_for_key(&allowed_asset_codes, code)
         {
@@ -107,6 +126,19 @@ pub async fn authenticate_telemetry_or_session(
                 "Telemetry API key is not scoped for asset \"{code}\"."
             )));
         }
+
+        let source_ip = if cfg.trust_proxy {
+            get_client_ip(headers, cfg.trust_proxy)
+        } else {
+            None
+        };
+        let _ = sqlx::query(
+            r#"UPDATE "TelemetryApiKey" SET "lastUsedAt" = NOW(), "lastUsedIp" = COALESCE($1, "lastUsedIp") WHERE id = $2"#,
+        )
+        .bind(source_ip)
+        .bind(&key_id)
+        .execute(pool)
+        .await;
 
         return Ok(TelemetryAuthResult {
             actor_id: created_by_id,

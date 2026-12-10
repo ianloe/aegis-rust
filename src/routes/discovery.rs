@@ -166,15 +166,40 @@ pub async fn ingest_discovery(
     Json(raw_body): Json<Value>,
 ) -> AppResult<Response> {
     let session_token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _auth = authenticate_telemetry_or_session(
+    let auth = authenticate_telemetry_or_session(
         &state.pool,
         &state.config,
         &headers,
         session_token,
         Permission::AdminConfig,
         None,
+        "discovery:ingest",
     )
     .await?;
+    if let Some(ref kid) = auth.key_id {
+        let rl = state
+            .rate_limiter
+            .check(&format!("telemetry-key:{kid}"), 600, 60_000);
+        if !rl.allowed {
+            return Err(AppError::RateLimited {
+                message: "Telemetry key rate limit exceeded.".to_string(),
+                retry_after_seconds: rl.retry_after_seconds,
+            });
+        }
+    }
+
+    let raw_count = if let Some(arr) = raw_body.as_array() {
+        arr.len()
+    } else if let Some(events) = raw_body.get("events").and_then(|v| v.as_array()) {
+        events.len()
+    } else {
+        1
+    };
+    if raw_count > 500 {
+        return Err(AppError::BadRequest(
+            "Discovery ingest is limited to 500 events per request.".to_string(),
+        ));
+    }
 
     let events = normalize_discovery_payload(&raw_body);
     if events.is_empty() {

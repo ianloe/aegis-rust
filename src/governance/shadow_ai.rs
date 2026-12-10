@@ -199,6 +199,36 @@ pub struct MatchedAiDomain {
     pub is_known_ai: bool,
 }
 
+fn is_valid_hostname(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.is_empty() {
+        return false;
+    }
+    labels.iter().all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
+fn clean_printable_field(s: &str, max_len: usize) -> Option<String> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() || trimmed.len() > max_len {
+        return None;
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
 pub fn normalize_hostname(raw: &str) -> String {
     let trimmed = raw.trim().to_lowercase();
     let without_proto = trimmed
@@ -327,15 +357,21 @@ pub fn normalize_discovery_payload(raw_body: &Value) -> Vec<NormalizedDiscoveryE
         let custom_provider = obj.get("providerName").and_then(|v| v.as_str());
         let custom_category = obj.get("category").and_then(|v| v.as_str());
         let matched = match_ai_domain(raw_domain, custom_provider, custom_category);
-        if matched.domain.is_empty() {
+        if !is_valid_hostname(&matched.domain) {
             continue;
         }
+        let Some(provider_name) = clean_printable_field(&matched.provider_name, 128) else {
+            continue;
+        };
+        let Some(category) = clean_printable_field(&matched.category, 128) else {
+            continue;
+        };
 
         if obj.get("onlyKnownAi").and_then(|v| v.as_bool()) == Some(true) && !matched.is_known_ai {
             continue;
         }
 
-        let business_unit = ["businessUnit", "department", "sourceGroup"]
+        let raw_bu = ["businessUnit", "department", "sourceGroup"]
             .iter()
             .find_map(|k| {
                 obj.get(*k)
@@ -343,8 +379,10 @@ pub fn normalize_discovery_payload(raw_body: &Value) -> Vec<NormalizedDiscoveryE
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
             })
-            .unwrap_or("Unassigned")
-            .to_string();
+            .unwrap_or("Unassigned");
+        let Some(business_unit) = clean_printable_field(raw_bu, 128) else {
+            continue;
+        };
 
         let req_count = as_non_neg_f64(
             obj.get("requestCount")
@@ -366,8 +404,8 @@ pub fn normalize_discovery_payload(raw_body: &Value) -> Vec<NormalizedDiscoveryE
 
         results.push(NormalizedDiscoveryEvent {
             domain: matched.domain,
-            provider_name: matched.provider_name,
-            category: matched.category,
+            provider_name,
+            category,
             source: parse_source(obj.get("source").or_else(|| obj.get("feedType"))),
             business_unit,
             request_count: req_count,
