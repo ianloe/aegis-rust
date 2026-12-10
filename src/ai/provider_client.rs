@@ -111,14 +111,13 @@ pub fn mask_ai_config(cfg: &AiProviderConfig) -> MaskedAiProviderConfig {
 }
 
 pub async fn get_stored_ai_config(pool: &PgPool, app_cfg: &AppConfig) -> AiProviderConfig {
-    let row: Option<(serde_json::Value,)> = sqlx::query_as(
-        r#"SELECT "valueJson" FROM "GovernanceConfig" WHERE key = $1"#,
-    )
-    .bind(AI_PROVIDER_CONFIG_KEY)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten();
+    let row: Option<(serde_json::Value,)> =
+        sqlx::query_as(r#"SELECT "valueJson" FROM "GovernanceConfig" WHERE key = $1"#)
+            .bind(AI_PROVIDER_CONFIG_KEY)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
 
     let mut cfg: AiProviderConfig = row
         .and_then(|(v,)| serde_json::from_value(v).ok())
@@ -157,7 +156,10 @@ pub async fn generate_ai_completion(
     };
 
     if !is_override && !cfg.enabled {
-        return Err("AI Insights are disabled. Enable and configure an AI provider in Admin Config.".to_string());
+        return Err(
+            "AI Insights are disabled. Enable and configure an AI provider in Admin Config."
+                .to_string(),
+        );
     }
     if cfg.api_key.trim().is_empty() && cfg.provider != AiProviderType::CustomOpenai {
         return Err(format!("API key is not configured for {:?}.", cfg.provider));
@@ -177,8 +179,11 @@ pub async fn generate_ai_completion(
 
     match cfg.provider {
         AiProviderType::Gemini => {
-            let enc_model = url::form_urlencoded::byte_serialize(model.as_bytes()).collect::<String>();
-            let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{enc_model}:generateContent");
+            let enc_model =
+                url::form_urlencoded::byte_serialize(model.as_bytes()).collect::<String>();
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{enc_model}:generateContent"
+            );
             let res = client
                 .post(&url)
                 .header("x-goog-api-key", cfg.api_key.trim())
@@ -266,7 +271,9 @@ pub async fn generate_ai_completion(
         _ => {
             if cfg.provider == AiProviderType::CustomOpenai {
                 if cfg.base_url.trim().is_empty() {
-                    return Err("Base URL is required for Custom OpenAI-Compatible providers.".to_string());
+                    return Err(
+                        "Base URL is required for Custom OpenAI-Compatible providers.".to_string(),
+                    );
                 }
                 validate_safe_outbound_url(&cfg.base_url, true).await?;
             }

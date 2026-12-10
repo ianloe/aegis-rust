@@ -73,12 +73,36 @@ struct GovConfigFile {
 
 pub async fn seed_reference_config(pool: &PgPool, cfg: &AppConfig) -> anyhow::Result<()> {
     let roles = [
-        ("ADMIN", "Administrator", "System configuration, rubrics, profile rules, and user management."),
-        ("GOVERNANCE_OFFICE", "AI Governance Office", "Full governance oversight, approvals, sign-offs, and crosswalk management."),
-        ("ASSET_OWNER", "Asset Owner", "Manage assigned AI assets, authority proposals, costs, benefits, and actions."),
-        ("ASSESSOR", "Assessor", "Conduct FRAME assessments, AAEF agent appraisals, and control effectiveness tests."),
-        ("EXECUTIVE", "Executive", "Read-only access to portfolio dashboards, registers, and board packs."),
-        ("AUDITOR", "Auditor", "Read-only access across all governance records plus full immutable audit log."),
+        (
+            "ADMIN",
+            "Administrator",
+            "System configuration, rubrics, profile rules, and user management.",
+        ),
+        (
+            "GOVERNANCE_OFFICE",
+            "AI Governance Office",
+            "Full governance oversight, approvals, sign-offs, and crosswalk management.",
+        ),
+        (
+            "ASSET_OWNER",
+            "Asset Owner",
+            "Manage assigned AI assets, authority proposals, costs, benefits, and actions.",
+        ),
+        (
+            "ASSESSOR",
+            "Assessor",
+            "Conduct FRAME assessments, AAEF agent appraisals, and control effectiveness tests.",
+        ),
+        (
+            "EXECUTIVE",
+            "Executive",
+            "Read-only access to portfolio dashboards, registers, and board packs.",
+        ),
+        (
+            "AUDITOR",
+            "Auditor",
+            "Read-only access across all governance records plus full immutable audit log.",
+        ),
     ];
 
     for (code, name, desc) in roles {
@@ -277,11 +301,10 @@ pub async fn seed_reference_config(pool: &PgPool, cfg: &AppConfig) -> anyhow::Re
 
     // Initial admin user
     if let Some(ref admin_pw) = cfg.initial_admin_password {
-        let exists: Option<(String,)> =
-            sqlx::query_as(r#"SELECT id FROM "User" WHERE email = $1"#)
-                .bind(&cfg.initial_admin_email)
-                .fetch_optional(pool)
-                .await?;
+        let exists: Option<(String,)> = sqlx::query_as(r#"SELECT id FROM "User" WHERE email = $1"#)
+            .bind(&cfg.initial_admin_email)
+            .fetch_optional(pool)
+            .await?;
         if exists.is_none() {
             let role_id: (String,) =
                 sqlx::query_as(r#"SELECT id FROM "Role" WHERE code::text = 'ADMIN'"#)
@@ -305,12 +328,36 @@ pub async fn seed_reference_config(pool: &PgPool, cfg: &AppConfig) -> anyhow::Re
 
     // Default alert rules
     let alert_rules = [
-        ("AAEF_PROFILE_DOWNGRADE", "AAEF Profile Downgrade", "Trigger when an AI agent is assigned Restricted or Under Review, or logs a boundary breach."),
-        ("RISK_APPETITE_BREACH", "Risk Appetite Breach", "Trigger when a residual risk score exceeds the configured Risk Appetite threshold."),
-        ("APPRAISAL_OVERDUE", "Overdue AAEF Appraisal", "Trigger when a scheduled 30-day, 90-day, or periodic agent appraisal is overdue."),
-        ("STAGE_GATE_PENDING", "Stage-Gate Approval Requested", "Trigger when an Asset Owner requests promotion to Pilot, Production, or Autonomous."),
-        ("ACTION_OVERDUE", "Overdue Governance Action", "Trigger when a remediation action passes its due date without closure."),
-        ("SHADOW_AI_DETECTED", "Shadow AI Detected (SASE / DNS / IdP)", "Triggers when network or identity telemetry detects unregistered AI service usage."),
+        (
+            "AAEF_PROFILE_DOWNGRADE",
+            "AAEF Profile Downgrade",
+            "Trigger when an AI agent is assigned Restricted or Under Review, or logs a boundary breach.",
+        ),
+        (
+            "RISK_APPETITE_BREACH",
+            "Risk Appetite Breach",
+            "Trigger when a residual risk score exceeds the configured Risk Appetite threshold.",
+        ),
+        (
+            "APPRAISAL_OVERDUE",
+            "Overdue AAEF Appraisal",
+            "Trigger when a scheduled 30-day, 90-day, or periodic agent appraisal is overdue.",
+        ),
+        (
+            "STAGE_GATE_PENDING",
+            "Stage-Gate Approval Requested",
+            "Trigger when an Asset Owner requests promotion to Pilot, Production, or Autonomous.",
+        ),
+        (
+            "ACTION_OVERDUE",
+            "Overdue Governance Action",
+            "Trigger when a remediation action passes its due date without closure.",
+        ),
+        (
+            "SHADOW_AI_DETECTED",
+            "Shadow AI Detected (SASE / DNS / IdP)",
+            "Triggers when network or identity telemetry detects unregistered AI service usage.",
+        ),
     ];
     for (ev, label, desc) in alert_rules {
         sqlx::query(

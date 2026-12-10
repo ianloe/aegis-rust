@@ -27,9 +27,18 @@ use crate::{
     state::AppState,
 };
 
-pub async fn get_admin_config(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+pub async fn get_admin_config(
+    State(state): State<AppState>,
+    jar: CookieJar,
+) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     let configs: Vec<(String, Value, String)> = sqlx::query_as(
         r#"SELECT key, "valueJson", description FROM "GovernanceConfig" ORDER BY key ASC"#,
@@ -70,7 +79,13 @@ pub async fn patch_admin_config(
     Json(body): Json<PatchConfigBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     sqlx::query(
         r#"UPDATE "GovernanceConfig" SET "valueJson" = $1, "updatedById" = $2, "updatedAt" = NOW() WHERE key = $3"#,
@@ -100,7 +115,13 @@ pub async fn patch_admin_config(
 
 pub async fn list_users(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     let rows: Vec<(String, String, String, bool, String, Option<String>, DateTime<Utc>)> =
         sqlx::query_as(
@@ -148,7 +169,13 @@ pub async fn create_user(
     Json(body): Json<CreateUserBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     let role = RoleCode::from_str_opt(&body.role_code)
         .ok_or_else(|| AppError::BadRequest("Invalid roleCode.".to_string()))?;
@@ -190,7 +217,13 @@ pub async fn patch_user(
     Json(body): Json<PatchUserBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     if let Some(active) = body.is_active {
         sqlx::query(r#"UPDATE "User" SET "isActive" = $1, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW() WHERE id = $2"#)
@@ -199,26 +232,35 @@ pub async fn patch_user(
             .execute(&state.pool)
             .await?;
     }
-    if let Some(ref rc) = body.role_code {
-        if let Some(role) = RoleCode::from_str_opt(rc) {
-            let role_row: (String,) = sqlx::query_as(r#"SELECT id FROM "Role" WHERE code::text = $1"#)
-                .bind(role.as_str())
-                .fetch_one(&state.pool)
-                .await?;
-            sqlx::query(r#"UPDATE "User" SET "roleId" = $1, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW() WHERE id = $2"#)
+    if let Some(ref rc) = body.role_code
+        && let Some(role) = RoleCode::from_str_opt(rc)
+    {
+        let role_row: (String,) = sqlx::query_as(r#"SELECT id FROM "Role" WHERE code::text = $1"#)
+            .bind(role.as_str())
+            .fetch_one(&state.pool)
+            .await?;
+        sqlx::query(r#"UPDATE "User" SET "roleId" = $1, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW() WHERE id = $2"#)
                 .bind(&role_row.0)
                 .bind(&body.id)
                 .execute(&state.pool)
                 .await?;
-        }
     }
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
 
-pub async fn list_business_units(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+pub async fn list_business_units(
+    State(state): State<AppState>,
+    jar: CookieJar,
+) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let rows: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
         r#"SELECT id, code, name, country, "headName" FROM "BusinessUnit" ORDER BY code ASC"#,
@@ -249,7 +291,13 @@ pub async fn create_business_unit(
     Json(body): Json<CreateBuBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     let org: (String,) = sqlx::query_as(r#"SELECT id FROM "Organisation" LIMIT 1"#)
         .fetch_one(&state.pool)
@@ -273,7 +321,13 @@ pub async fn create_business_unit(
 
 pub async fn list_alerts(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let rules: Vec<(String, String, String, String, bool, String, Option<String>)> = sqlx::query_as(
         r#"SELECT id, "eventType", label, description, "isEnabled", channel::text, "telegramChatId" FROM "AlertRule" ORDER BY "eventType" ASC"#,
@@ -322,14 +376,22 @@ pub async fn patch_alert_rule(
     Json(body): Json<PatchAlertBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     if let Some(enabled) = body.is_enabled {
-        sqlx::query(r#"UPDATE "AlertRule" SET "isEnabled" = $1, "updatedAt" = NOW() WHERE id = $2"#)
-            .bind(enabled)
-            .bind(&body.id)
-            .execute(&state.pool)
-            .await?;
+        sqlx::query(
+            r#"UPDATE "AlertRule" SET "isEnabled" = $1, "updatedAt" = NOW() WHERE id = $2"#,
+        )
+        .bind(enabled)
+        .bind(&body.id)
+        .execute(&state.pool)
+        .await?;
     }
     if let Some(ch) = body.channel.as_deref().and_then(AlertChannel::from_str_opt) {
         sqlx::query(r#"UPDATE "AlertRule" SET channel = $1::"AlertChannel", "updatedAt" = NOW() WHERE id = $2"#)
@@ -340,26 +402,39 @@ pub async fn patch_alert_rule(
     }
     if let Some(ref wh) = body.webhook_url {
         let enc = encrypt_secret(&state.config, wh);
-        sqlx::query(r#"UPDATE "AlertRule" SET "webhookUrl" = $1, "updatedAt" = NOW() WHERE id = $2"#)
-            .bind(&enc)
-            .bind(&body.id)
-            .execute(&state.pool)
-            .await?;
+        sqlx::query(
+            r#"UPDATE "AlertRule" SET "webhookUrl" = $1, "updatedAt" = NOW() WHERE id = $2"#,
+        )
+        .bind(&enc)
+        .bind(&body.id)
+        .execute(&state.pool)
+        .await?;
     }
     if let Some(ref chat_id) = body.telegram_chat_id {
-        sqlx::query(r#"UPDATE "AlertRule" SET "telegramChatId" = $1, "updatedAt" = NOW() WHERE id = $2"#)
-            .bind(chat_id.trim())
-            .bind(&body.id)
-            .execute(&state.pool)
-            .await?;
+        sqlx::query(
+            r#"UPDATE "AlertRule" SET "telegramChatId" = $1, "updatedAt" = NOW() WHERE id = $2"#,
+        )
+        .bind(chat_id.trim())
+        .bind(&body.id)
+        .execute(&state.pool)
+        .await?;
     }
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
 
-pub async fn run_alerts_digest(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+pub async fn run_alerts_digest(
+    State(state): State<AppState>,
+    jar: CookieJar,
+) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     let (appetite_breaches, overdue_actions, overdue_appraisals) =
         run_governance_digest_alerts(&state.pool, &state.config).await?;
@@ -377,7 +452,13 @@ pub async fn run_alerts_digest(State(state): State<AppState>, jar: CookieJar) ->
 
 pub async fn list_audit_logs(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AuditRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AuditRead),
+    )
+    .await?;
 
     let checkpoint = state
         .config
@@ -388,17 +469,24 @@ pub async fn list_audit_logs(State(state): State<AppState>, jar: CookieJar) -> A
 
     let verification = verify_audit_log_chain(&state.pool, checkpoint).await?;
 
-    let entries: Vec<(String, String, String, String, String, Option<String>, DateTime<Utc>)> =
-        sqlx::query_as(
-            r#"
+    let entries: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        DateTime<Utc>,
+    )> = sqlx::query_as(
+        r#"
             SELECT id, "actorEmail", action, "entityType", "entityId", "entryHash", "createdAt"
             FROM "AuditLogEntry"
             ORDER BY "createdAt" DESC
             LIMIT 200
             "#,
-        )
-        .fetch_all(&state.pool)
-        .await?;
+    )
+    .fetch_all(&state.pool)
+    .await?;
 
     Ok(Json(json!({
         "verification": verification,
@@ -412,7 +500,13 @@ pub async fn list_audit_logs(State(state): State<AppState>, jar: CookieJar) -> A
 
 pub async fn get_ai_config(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     let cfg = get_stored_ai_config(&state.pool, &state.config).await;
     Ok(Json(json!({ "config": mask_ai_config(&cfg) })).into_response())
@@ -424,7 +518,13 @@ pub async fn patch_ai_config(
     Json(mut body): Json<AiProviderConfig>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     let existing = get_stored_ai_config(&state.pool, &state.config).await;
     if body.api_key.trim().is_empty() {
@@ -463,7 +563,13 @@ pub async fn post_ai_insights(
     Json(body): Json<AiInsightsBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let asset_count: (i64,) = sqlx::query_as(r#"SELECT COUNT(*) FROM "AIAsset""#)
         .fetch_one(&state.pool)
@@ -483,10 +589,15 @@ pub async fn post_ai_insights(
         )
     });
 
-    let (text, provider, model) =
-        generate_ai_completion(&state.pool, &state.config, system_prompt, &user_prompt, None)
-            .await
-            .map_err(AppError::BadRequest)?;
+    let (text, provider, model) = generate_ai_completion(
+        &state.pool,
+        &state.config,
+        system_prompt,
+        &user_prompt,
+        None,
+    )
+    .await
+    .map_err(AppError::BadRequest)?;
 
     Ok(Json(json!({
         "insight": text,

@@ -69,8 +69,7 @@ pub fn decode_session(cfg: &AppConfig, token: Option<&str>) -> Option<SessionPay
     }
 
     let expected_sig = sign_data(&cfg.session_secret, body);
-    if sig.len() != expected_sig.len()
-        || !bool::from(sig.as_bytes().ct_eq(expected_sig.as_bytes()))
+    if sig.len() != expected_sig.len() || !bool::from(sig.as_bytes().ct_eq(expected_sig.as_bytes()))
     {
         return None;
     }
@@ -149,12 +148,12 @@ pub async fn require_api_session(
         .await
         .ok_or_else(|| AppError::Unauthorized("Authentication required.".to_string()))?;
 
-    if let Some(perm) = required_permission {
-        if !has_permission(session.role, perm) {
-            return Err(AppError::Forbidden(
-                "Insufficient permissions for this action.".to_string(),
-            ));
-        }
+    if let Some(perm) = required_permission
+        && !has_permission(session.role, perm)
+    {
+        return Err(AppError::Forbidden(
+            "Insufficient permissions for this action.".to_string(),
+        ));
     }
 
     Ok(session)

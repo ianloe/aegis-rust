@@ -17,11 +17,7 @@ use axum::{
     http::{HeaderValue, header},
     routing::{get, post},
 };
-use tower_http::{
-    services::ServeDir,
-    set_header::SetResponseHeaderLayer,
-    trace::TraceLayer,
-};
+use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer, trace::TraceLayer};
 
 use crate::state::AppState;
 
@@ -33,13 +29,19 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/me", get(auth::me))
-        .route("/api/auth/security", get(auth::get_security).post(auth::post_security))
+        .route(
+            "/api/auth/security",
+            get(auth::get_security).post(auth::post_security),
+        )
         .route("/api/auth/sso", get(auth::sso_initiate))
         .route("/api/auth/sso/callback", get(auth::sso_callback))
         .route("/api/auth/passkey/options", post(auth::passkey_options))
         .route("/api/auth/passkey/verify", post(auth::passkey_verify))
         // Assets
-        .route("/api/assets", get(assets::list_assets).post(assets::create_asset))
+        .route(
+            "/api/assets",
+            get(assets::list_assets).post(assets::create_asset),
+        )
         .route("/api/assets/export", get(assets::export_assets_csv))
         .route("/api/assets/import", post(assets::import_assets_csv))
         .route(
@@ -124,7 +126,10 @@ pub fn build_router(state: AppState) -> Router {
                 .post(compliance::upload_evidence)
                 .delete(compliance::delete_evidence),
         )
-        .route("/api/evidence/{id}/download", get(compliance::download_evidence))
+        .route(
+            "/api/evidence/{id}/download",
+            get(compliance::download_evidence),
+        )
         // ROI & Board Pack PDF
         .route(
             "/api/roi",
@@ -132,7 +137,10 @@ pub fn build_router(state: AppState) -> Router {
                 .post(roi_and_pdf::create_roi_item)
                 .delete(roi_and_pdf::delete_roi_item),
         )
-        .route("/api/board-pack/pdf", get(roi_and_pdf::export_board_pack_pdf))
+        .route(
+            "/api/board-pack/pdf",
+            get(roi_and_pdf::export_board_pack_pdf),
+        )
         // Telemetry
         .route(
             "/api/telemetry/keys",

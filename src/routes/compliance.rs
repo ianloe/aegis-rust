@@ -18,16 +18,20 @@ use crate::{
         frame_scoring::evaluate_role_health,
         stage_gates::{StageGateReadinessInput, evaluate_stage_gate_readiness},
     },
-    models::{
-        AutonomyLevel, LifecycleStage, MappingCoverage, StageGateStatus, VendorReviewStatus,
-    },
+    models::{AutonomyLevel, LifecycleStage, MappingCoverage, StageGateStatus, VendorReviewStatus},
     rbac::Permission,
     state::AppState,
 };
 
 pub async fn list_compliance(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let fws: Vec<(String, String, String, String, String)> = sqlx::query_as(
         r#"SELECT id, code, name, version, description FROM "Framework" WHERE "isActive" = true ORDER BY code ASC"#,
@@ -41,17 +45,24 @@ pub async fn list_compliance(State(state): State<AppState>, jar: CookieJar) -> A
     .fetch_all(&state.pool)
     .await?;
 
-    let mappings: Vec<(String, String, String, String, Option<String>, String, String)> =
-        sqlx::query_as(
-            r#"
+    let mappings: Vec<(
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+    )> = sqlx::query_as(
+        r#"
             SELECT cm.id, cm."controlId", cm."requirementId", cm.coverage::text, cm.notes,
                    c."controlCode", c.title
             FROM "ControlMapping" cm
             JOIN "Control" c ON c.id = cm."controlId"
             "#,
-        )
-        .fetch_all(&state.pool)
-        .await?;
+    )
+    .fetch_all(&state.pool)
+    .await?;
 
     Ok(Json(json!({
         "frameworks": fws.into_iter().map(|f| json!({
@@ -83,7 +94,13 @@ pub async fn create_mapping(
     Json(body): Json<CreateMappingBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::ControlsTest)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::ControlsTest),
+    )
+    .await?;
 
     let cov = body
         .coverage
@@ -121,7 +138,13 @@ pub async fn delete_mapping(
     Query(q): Query<IdQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::ControlsTest)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::ControlsTest),
+    )
+    .await?;
 
     sqlx::query(r#"DELETE FROM "ControlMapping" WHERE id = $1"#)
         .bind(&q.id)
@@ -133,7 +156,13 @@ pub async fn delete_mapping(
 
 pub async fn list_gates(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let rows: Vec<(
         String,
@@ -203,7 +232,13 @@ pub async fn create_gate(
     Json(body): Json<CreateGateBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsWrite),
+    )
+    .await?;
 
     let target_stage = LifecycleStage::from_str_opt(&body.target_lifecycle_stage)
         .ok_or_else(|| AppError::BadRequest("Invalid targetLifecycleStage.".to_string()))?;
@@ -375,7 +410,13 @@ pub async fn patch_gate(
     Json(body): Json<ReviewGateBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AaefSignoff)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AaefSignoff),
+    )
+    .await?;
 
     let status = StageGateStatus::from_str_opt(&body.status)
         .ok_or_else(|| AppError::BadRequest("Invalid stage gate status.".to_string()))?;
@@ -388,7 +429,9 @@ pub async fn patch_gate(
     .await?;
 
     let Some((asset_id, target_stage, target_aut)) = row else {
-        return Err(AppError::NotFound("Stage-gate request not found.".to_string()));
+        return Err(AppError::NotFound(
+            "Stage-gate request not found.".to_string(),
+        ));
     };
 
     let mut tx = state.pool.begin().await?;
@@ -430,7 +473,13 @@ pub async fn patch_gate(
 
 pub async fn list_vendors(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let rows: Vec<(
         String,
@@ -496,7 +545,13 @@ pub async fn upsert_vendor(
     Json(body): Json<UpsertVendorBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsWrite),
+    )
+    .await?;
 
     let status = body
         .status
@@ -544,7 +599,13 @@ pub async fn upsert_vendor(
 
 pub async fn list_evidence(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let rows: Vec<(String, String, String, Option<String>, Option<String>, Option<i32>, String, String, DateTime<Utc>)> =
         sqlx::query_as(
@@ -584,7 +645,13 @@ pub async fn upload_evidence(
     mut multipart: Multipart,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::EvidenceWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::EvidenceWrite),
+    )
+    .await?;
 
     let mut title = String::new();
     let mut entity_type = "AI_ASSET".to_string();
@@ -594,12 +661,26 @@ pub async fn upload_evidence(
     let mut orig_name: Option<String> = None;
     let mut mime_type: Option<String> = None;
 
-    while let Some(field) = multipart.next_field().await.map_err(|e| AppError::BadRequest(e.to_string()))? {
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?
+    {
         let name = field.name().unwrap_or("").to_string();
         match name.as_str() {
             "title" => title = field.text().await.unwrap_or_default(),
-            "entityType" => entity_type = field.text().await.unwrap_or_else(|_| "AI_ASSET".to_string()),
-            "entityId" => entity_id = field.text().await.unwrap_or_else(|_| "PORTFOLIO".to_string()),
+            "entityType" => {
+                entity_type = field
+                    .text()
+                    .await
+                    .unwrap_or_else(|_| "AI_ASSET".to_string())
+            }
+            "entityId" => {
+                entity_id = field
+                    .text()
+                    .await
+                    .unwrap_or_else(|_| "PORTFOLIO".to_string())
+            }
             "url" => {
                 let t = field.text().await.unwrap_or_default();
                 if !t.trim().is_empty() {
@@ -609,7 +690,10 @@ pub async fn upload_evidence(
             "file" => {
                 orig_name = field.file_name().map(ToString::to_string);
                 mime_type = field.content_type().map(ToString::to_string);
-                let data = field.bytes().await.map_err(|e| AppError::BadRequest(e.to_string()))?;
+                let data = field
+                    .bytes()
+                    .await
+                    .map_err(|e| AppError::BadRequest(e.to_string()))?;
                 if !data.is_empty() {
                     file_bytes = Some(data.to_vec());
                 }
@@ -619,7 +703,9 @@ pub async fn upload_evidence(
     }
 
     if title.trim().is_empty() {
-        title = orig_name.clone().unwrap_or_else(|| "Evidence Item".to_string());
+        title = orig_name
+            .clone()
+            .unwrap_or_else(|| "Evidence Item".to_string());
     }
 
     let id = uuid::Uuid::new_v4().to_string();
@@ -697,7 +783,13 @@ pub async fn delete_evidence(
     Query(q): Query<IdQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::EvidenceWrite)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::EvidenceWrite),
+    )
+    .await?;
 
     sqlx::query(r#"DELETE FROM "Evidence" WHERE id = $1"#)
         .bind(&q.id)
@@ -713,7 +805,13 @@ pub async fn download_evidence(
     Path(id): Path<String>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
         r#"SELECT "filePath", "originalFilename", "mimeType" FROM "Evidence" WHERE id = $1"#,

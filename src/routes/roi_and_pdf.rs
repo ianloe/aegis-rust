@@ -38,7 +38,13 @@ pub async fn get_roi(
     Query(q): Query<RoiQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let target_currency = q
         .currency
@@ -46,37 +52,48 @@ pub async fn get_roi(
         .and_then(Currency::from_str_opt)
         .unwrap_or(Currency::Sgd);
 
-    let cost_rows: Vec<(String, String, String, String, f64, String, String)> =
-        if let Some(ref aid) = q.asset_id {
-            sqlx::query_as(
+    let cost_rows: Vec<(String, String, String, String, f64, String, String)> = if let Some(
+        ref aid,
+    ) = q.asset_id
+    {
+        sqlx::query_as(
                 r#"SELECT id, "assetId", category::text, description, amount, currency::text, quarter FROM "CostItem" WHERE "assetId" = $1 ORDER BY quarter ASC"#,
             )
             .bind(aid)
             .fetch_all(&state.pool)
             .await?
-        } else {
-            sqlx::query_as(
+    } else {
+        sqlx::query_as(
                 r#"SELECT id, "assetId", category::text, description, amount, currency::text, quarter FROM "CostItem" ORDER BY quarter ASC"#,
             )
             .fetch_all(&state.pool)
             .await?
-        };
+    };
 
-    let benefit_rows: Vec<(String, String, String, String, f64, f64, String, String, String)> =
-        if let Some(ref aid) = q.asset_id {
-            sqlx::query_as(
+    let benefit_rows: Vec<(
+        String,
+        String,
+        String,
+        String,
+        f64,
+        f64,
+        String,
+        String,
+        String,
+    )> = if let Some(ref aid) = q.asset_id {
+        sqlx::query_as(
                 r#"SELECT id, "assetId", category::text, description, "plannedAmount", "actualAmount", currency::text, quarter, confidence::text FROM "BenefitItem" WHERE "assetId" = $1 ORDER BY quarter ASC"#,
             )
             .bind(aid)
             .fetch_all(&state.pool)
             .await?
-        } else {
-            sqlx::query_as(
+    } else {
+        sqlx::query_as(
                 r#"SELECT id, "assetId", category::text, description, "plannedAmount", "actualAmount", currency::text, quarter, confidence::text FROM "BenefitItem" ORDER BY quarter ASC"#,
             )
             .fetch_all(&state.pool)
             .await?
-        };
+    };
 
     let risk_rows: Vec<(i32, i32, Option<f64>, String)> = if let Some(ref aid) = q.asset_id {
         sqlx::query_as(
@@ -167,7 +184,13 @@ pub async fn create_roi_item(
     Json(body): Json<CreateRoiItemBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::RoiWrite)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::RoiWrite),
+    )
+    .await?;
 
     let cur = body
         .currency
@@ -177,7 +200,8 @@ pub async fn create_roi_item(
     let id = uuid::Uuid::new_v4().to_string();
 
     if body.item_type.eq_ignore_ascii_case("COST") {
-        let cat = CostCategory::from_str_opt(&body.category).unwrap_or(CostCategory::InferenceCompute);
+        let cat =
+            CostCategory::from_str_opt(&body.category).unwrap_or(CostCategory::InferenceCompute);
         sqlx::query(
             r#"
             INSERT INTO "CostItem" (id, "assetId", category, description, amount, currency, quarter, "createdAt", "updatedAt")
@@ -194,7 +218,8 @@ pub async fn create_roi_item(
         .execute(&state.pool)
         .await?;
     } else {
-        let cat = BenefitCategory::from_str_opt(&body.category).unwrap_or(BenefitCategory::CostAvoided);
+        let cat =
+            BenefitCategory::from_str_opt(&body.category).unwrap_or(BenefitCategory::CostAvoided);
         let conf = body
             .confidence
             .as_deref()
@@ -236,7 +261,13 @@ pub async fn delete_roi_item(
     Query(q): Query<DeleteRoiQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::RoiWrite)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::RoiWrite),
+    )
+    .await?;
 
     if q.item_type.as_deref() == Some("COST") {
         sqlx::query(r#"DELETE FROM "CostItem" WHERE id = $1"#)
@@ -258,7 +289,13 @@ pub async fn export_board_pack_pdf(
     jar: CookieJar,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let org_name: (String,) = sqlx::query_as(r#"SELECT name FROM "Organisation" LIMIT 1"#)
         .fetch_optional(&state.pool)
@@ -339,7 +376,8 @@ pub async fn export_board_pack_pdf(
                 actual_amount: r.1,
                 currency: Currency::from_str_opt(&r.2).unwrap_or(Currency::Sgd),
                 quarter: r.3.clone(),
-                confidence: ValueConfidence::from_str_opt(&r.4).unwrap_or(ValueConfidence::Estimated),
+                confidence: ValueConfidence::from_str_opt(&r.4)
+                    .unwrap_or(ValueConfidence::Estimated),
             })
             .collect::<Vec<_>>(),
         &risk_rows

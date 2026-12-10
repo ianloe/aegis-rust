@@ -97,10 +97,7 @@ fn draw_horizontal_bar_chart(
         escape_pdf_text(title)
     ));
 
-    let max_val = items
-        .iter()
-        .map(|i| i.value.abs())
-        .fold(1.0_f64, f64::max);
+    let max_val = items.iter().map(|i| i.value.abs()).fold(1.0_f64, f64::max);
     let label_w = 76.0;
     let val_w = 48.0;
     let bar_max_w = (w - label_w - val_w - 22.0).max(30.0);
@@ -274,10 +271,30 @@ pub fn generate_board_pack_pdf_bytes(data: &BoardPackData) -> Vec<u8> {
         chart_h,
         "1. ASSETS BY LIFECYCLE STAGE",
         &[
-            ChartItem { label: "Idea".into(), value: *data.lifecycle_counts.get("IDEA").unwrap_or(&0) as f64, display_value: None, rgb: "0.45 0.52 0.60" },
-            ChartItem { label: "Pilot".into(), value: *data.lifecycle_counts.get("PILOT").unwrap_or(&0) as f64, display_value: None, rgb: "0.337 0.706 0.914" },
-            ChartItem { label: "Production".into(), value: *data.lifecycle_counts.get("PRODUCTION").unwrap_or(&0) as f64, display_value: None, rgb: "0.000 0.447 0.698" },
-            ChartItem { label: "Retired".into(), value: *data.lifecycle_counts.get("RETIRED").unwrap_or(&0) as f64, display_value: None, rgb: "0.65 0.70 0.76" },
+            ChartItem {
+                label: "Idea".into(),
+                value: *data.lifecycle_counts.get("IDEA").unwrap_or(&0) as f64,
+                display_value: None,
+                rgb: "0.45 0.52 0.60",
+            },
+            ChartItem {
+                label: "Pilot".into(),
+                value: *data.lifecycle_counts.get("PILOT").unwrap_or(&0) as f64,
+                display_value: None,
+                rgb: "0.337 0.706 0.914",
+            },
+            ChartItem {
+                label: "Production".into(),
+                value: *data.lifecycle_counts.get("PRODUCTION").unwrap_or(&0) as f64,
+                display_value: None,
+                rgb: "0.000 0.447 0.698",
+            },
+            ChartItem {
+                label: "Retired".into(),
+                value: *data.lifecycle_counts.get("RETIRED").unwrap_or(&0) as f64,
+                display_value: None,
+                rgb: "0.65 0.70 0.76",
+            },
         ],
     );
 
@@ -289,10 +306,30 @@ pub fn generate_board_pack_pdf_bytes(data: &BoardPackData) -> Vec<u8> {
         chart_h,
         "2. AAEF AGENT PERFORMANCE PROFILES",
         &[
-            ChartItem { label: "Operational".into(), value: *data.aaef_distribution.get("OPERATIONAL").unwrap_or(&0) as f64, display_value: None, rgb: "0.000 0.620 0.451" },
-            ChartItem { label: "Developing".into(), value: *data.aaef_distribution.get("DEVELOPING").unwrap_or(&0) as f64, display_value: None, rgb: "0.000 0.447 0.698" },
-            ChartItem { label: "Restricted".into(), value: *data.aaef_distribution.get("RESTRICTED").unwrap_or(&0) as f64, display_value: None, rgb: "0.902 0.624 0.000" },
-            ChartItem { label: "Under Review".into(), value: *data.aaef_distribution.get("UNDER_REVIEW").unwrap_or(&0) as f64, display_value: None, rgb: "0.835 0.369 0.000" },
+            ChartItem {
+                label: "Operational".into(),
+                value: *data.aaef_distribution.get("OPERATIONAL").unwrap_or(&0) as f64,
+                display_value: None,
+                rgb: "0.000 0.620 0.451",
+            },
+            ChartItem {
+                label: "Developing".into(),
+                value: *data.aaef_distribution.get("DEVELOPING").unwrap_or(&0) as f64,
+                display_value: None,
+                rgb: "0.000 0.447 0.698",
+            },
+            ChartItem {
+                label: "Restricted".into(),
+                value: *data.aaef_distribution.get("RESTRICTED").unwrap_or(&0) as f64,
+                display_value: None,
+                rgb: "0.902 0.624 0.000",
+            },
+            ChartItem {
+                label: "Under Review".into(),
+                value: *data.aaef_distribution.get("UNDER_REVIEW").unwrap_or(&0) as f64,
+                display_value: None,
+                rgb: "0.835 0.369 0.000",
+            },
         ],
     );
 
@@ -304,10 +341,30 @@ pub fn generate_board_pack_pdf_bytes(data: &BoardPackData) -> Vec<u8> {
         chart_h,
         "3. AUTONOMY LEVEL DISTRIBUTION",
         &[
-            ChartItem { label: "Assistive".into(), value: *data.autonomy_counts.get("ASSISTIVE").unwrap_or(&0) as f64, display_value: None, rgb: "0.337 0.706 0.914" },
-            ChartItem { label: "Human-in-Loop".into(), value: *data.autonomy_counts.get("HUMAN_IN_THE_LOOP").unwrap_or(&0) as f64, display_value: None, rgb: "0.000 0.447 0.698" },
-            ChartItem { label: "Human-on-Loop".into(), value: *data.autonomy_counts.get("HUMAN_ON_THE_LOOP").unwrap_or(&0) as f64, display_value: None, rgb: "0.902 0.624 0.000" },
-            ChartItem { label: "Autonomous".into(), value: *data.autonomy_counts.get("AUTONOMOUS").unwrap_or(&0) as f64, display_value: None, rgb: "0.800 0.475 0.655" },
+            ChartItem {
+                label: "Assistive".into(),
+                value: *data.autonomy_counts.get("ASSISTIVE").unwrap_or(&0) as f64,
+                display_value: None,
+                rgb: "0.337 0.706 0.914",
+            },
+            ChartItem {
+                label: "Human-in-Loop".into(),
+                value: *data.autonomy_counts.get("HUMAN_IN_THE_LOOP").unwrap_or(&0) as f64,
+                display_value: None,
+                rgb: "0.000 0.447 0.698",
+            },
+            ChartItem {
+                label: "Human-on-Loop".into(),
+                value: *data.autonomy_counts.get("HUMAN_ON_THE_LOOP").unwrap_or(&0) as f64,
+                display_value: None,
+                rgb: "0.902 0.624 0.000",
+            },
+            ChartItem {
+                label: "Autonomous".into(),
+                value: *data.autonomy_counts.get("AUTONOMOUS").unwrap_or(&0) as f64,
+                display_value: None,
+                rgb: "0.800 0.475 0.655",
+            },
         ],
     );
 
@@ -319,17 +376,39 @@ pub fn generate_board_pack_pdf_bytes(data: &BoardPackData) -> Vec<u8> {
         chart_h,
         "4. VALUE REALISATION & EXPOSURE (SGD)",
         &[
-            ChartItem { label: "Measured".into(), value: data.measured_benefit_sgd as f64, display_value: Some(format_compact_currency(data.measured_benefit_sgd)), rgb: "0.000 0.620 0.451" },
-            ChartItem { label: "Est / Assumed".into(), value: data.assumed_or_estimated_sgd as f64, display_value: Some(format_compact_currency(data.assumed_or_estimated_sgd)), rgb: "0.337 0.706 0.914" },
-            ChartItem { label: "Total TCO".into(), value: data.total_cost_sgd as f64, display_value: Some(format_compact_currency(data.total_cost_sgd)), rgb: "0.45 0.52 0.60" },
-            ChartItem { label: "Value-at-Risk".into(), value: data.value_at_risk_sgd as f64, display_value: Some(format_compact_currency(-data.value_at_risk_sgd)), rgb: "0.835 0.369 0.000" },
+            ChartItem {
+                label: "Measured".into(),
+                value: data.measured_benefit_sgd as f64,
+                display_value: Some(format_compact_currency(data.measured_benefit_sgd)),
+                rgb: "0.000 0.620 0.451",
+            },
+            ChartItem {
+                label: "Est / Assumed".into(),
+                value: data.assumed_or_estimated_sgd as f64,
+                display_value: Some(format_compact_currency(data.assumed_or_estimated_sgd)),
+                rgb: "0.337 0.706 0.914",
+            },
+            ChartItem {
+                label: "Total TCO".into(),
+                value: data.total_cost_sgd as f64,
+                display_value: Some(format_compact_currency(data.total_cost_sgd)),
+                rgb: "0.45 0.52 0.60",
+            },
+            ChartItem {
+                label: "Value-at-Risk".into(),
+                value: data.value_at_risk_sgd as f64,
+                display_value: Some(format_compact_currency(-data.value_at_risk_sgd)),
+                rgb: "0.835 0.369 0.000",
+            },
         ],
     );
 
     p1.push("0.96 0.97 0.99 rg 36 210 523.28 74 re f".to_string());
     p1.push("0.86 0.89 0.93 RG 0.7 w 36 210 523.28 74 re S".to_string());
     p1.push("0.118 0.227 0.373 rg".to_string());
-    p1.push("BT /F2 9.5 Tf 46 266 Td (5. PORTFOLIO FINANCIAL & VALUE SUMMARY (SGD)) Tj ET".to_string());
+    p1.push(
+        "BT /F2 9.5 Tf 46 266 Td (5. PORTFOLIO FINANCIAL & VALUE SUMMARY (SGD)) Tj ET".to_string(),
+    );
     p1.push("0.10 0.14 0.20 rg".to_string());
     p1.push(format!(
         "BT /F2 8.5 Tf 46 248 Td ({}) Tj ET",

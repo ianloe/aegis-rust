@@ -1,4 +1,4 @@
-use chrono::{Datelike, DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use serde_json::{Map, Value};
 
 use crate::models::{Currency, Severity};
@@ -123,8 +123,12 @@ fn normalize_direct_payload(
     obj: &Map<String, Value>,
     query_asset_code: Option<&str>,
 ) -> Option<NormalizedPydanticEvent> {
-    let asset_code = as_string(obj.get("assetCode"))
-        .or_else(|| query_asset_code.map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string))?;
+    let asset_code = as_string(obj.get("assetCode")).or_else(|| {
+        query_asset_code
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+    })?;
 
     let empty_map = Map::new();
     let usage = obj
@@ -153,10 +157,12 @@ fn normalize_direct_payload(
 
     let status_str = as_string(obj.get("status")).unwrap_or_else(|| "ok".to_string());
     let error_type = as_string(obj.get("errorType"));
-    let error_msg = as_string(obj.get("errorMessage")).or_else(|| as_string(obj.get("description")));
+    let error_msg =
+        as_string(obj.get("errorMessage")).or_else(|| as_string(obj.get("description")));
     let (is_breach, default_sev) = is_breach_exception(error_type.as_deref(), Some(&status_str));
 
-    let agent_name = as_string(obj.get("agentName")).unwrap_or_else(|| "pydantic-ai-agent".to_string());
+    let agent_name =
+        as_string(obj.get("agentName")).unwrap_or_else(|| "pydantic-ai-agent".to_string());
     let model = as_string(obj.get("model"));
     let cost_amount = as_number(obj.get("costAmount"))
         .or_else(|| as_number(obj.get("costUsd")))
@@ -211,7 +217,12 @@ fn normalize_otlp_span(
 
     let asset_code = as_string(attrs.get("aegis.asset_code"))
         .or_else(|| as_string(attrs.get("assetCode")))
-        .or_else(|| query_asset_code.map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string))?;
+        .or_else(|| {
+            query_asset_code
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+        })?;
 
     let agent_name = as_string(attrs.get("pydantic_ai.agent"))
         .or_else(|| as_string(attrs.get("gen_ai.agent.name")))
@@ -237,8 +248,8 @@ fn normalize_otlp_span(
         .get("status")
         .and_then(|v| v.as_object())
         .unwrap_or(&empty_map);
-    let otel_status_code = as_string(span_status.get("code"))
-        .or_else(|| as_string(attrs.get("otel.status_code")));
+    let otel_status_code =
+        as_string(span_status.get("code")).or_else(|| as_string(attrs.get("otel.status_code")));
     let exception_type = as_string(attrs.get("exception.type"));
     let exception_msg = as_string(attrs.get("exception.message"))
         .or_else(|| as_string(span_status.get("message")))
@@ -333,12 +344,11 @@ pub fn normalize_pydantic_telemetry(
                     continue;
                 };
                 for span in spans {
-                    if let Some(span_obj) = span.as_object() {
-                        if let Some(ev) =
+                    if let Some(span_obj) = span.as_object()
+                        && let Some(ev) =
                             normalize_otlp_span(span_obj, &resource_attrs, query_asset_code)
-                        {
-                            events.push(ev);
-                        }
+                    {
+                        events.push(ev);
                     }
                 }
             }

@@ -220,19 +220,17 @@ pub async fn verify_audit_log_chain(
             };
 
             checked += 1;
-            if let Some(ref prev_expected) = previous_chained_hash {
-                if prev_hash.as_deref() != Some(prev_expected.as_str()) {
-                    return Ok(AuditChainVerification {
-                        valid: false,
-                        checked,
-                        broken_entry_id: Some(id),
-                    });
-                }
+            if let Some(ref prev_expected) = previous_chained_hash
+                && prev_hash.as_deref() != Some(prev_expected.as_str())
+            {
+                return Ok(AuditChainVerification {
+                    valid: false,
+                    checked,
+                    broken_entry_id: Some(id),
+                });
             }
 
-            let should_verify_content = checkpoint_after
-                .map(|cp| created_at >= cp)
-                .unwrap_or(true);
+            let should_verify_content = checkpoint_after.map(|cp| created_at >= cp).unwrap_or(true);
 
             if should_verify_content {
                 let p_hash = prev_hash.as_deref().unwrap_or("GENESIS");

@@ -25,7 +25,13 @@ use crate::{
 
 pub async fn list_risks(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let rows: Vec<(
         String,
@@ -64,16 +70,8 @@ pub async fn list_risks(State(state): State<AppState>, jar: CookieJar) -> AppRes
     let risks: Vec<_> = rows
         .into_iter()
         .map(|r| {
-            let eval = evaluate_risk_posture(
-                r.6,
-                r.7,
-                r.8,
-                r.9,
-                Some(r.12),
-                Some(&r.13),
-                thresholds,
-                now,
-            );
+            let eval =
+                evaluate_risk_posture(r.6, r.7, r.8, r.9, Some(r.12), Some(&r.13), thresholds, now);
             json!({
                 "id": r.0,
                 "riskCode": r.1,
@@ -122,12 +120,19 @@ pub async fn create_risk(
     Json(body): Json<CreateRiskBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::RisksWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::RisksWrite),
+    )
+    .await?;
 
     let id = uuid::Uuid::new_v4().to_string();
-    let code = body.risk_code.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-        format!("RSK-{}", (Utc::now().timestamp_millis() % 9000) + 1000)
-    });
+    let code = body
+        .risk_code
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("RSK-{}", (Utc::now().timestamp_millis() % 9000) + 1000));
     let cat = body
         .category
         .as_deref()
@@ -181,7 +186,11 @@ pub async fn create_risk(
     )
     .await;
 
-    Ok((StatusCode::CREATED, Json(json!({ "risk": { "id": id, "riskCode": code } }))).into_response())
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "risk": { "id": id, "riskCode": code } })),
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -199,14 +208,22 @@ pub async fn update_risk(
     Json(body): Json<UpdateRiskBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::RisksWrite)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::RisksWrite),
+    )
+    .await?;
 
     if let Some(st) = body.status.as_deref().and_then(RiskStatus::from_str_opt) {
-        sqlx::query(r#"UPDATE "Risk" SET status = $1::"RiskStatus", "updatedAt" = NOW() WHERE id = $2"#)
-            .bind(st.as_str())
-            .bind(&body.id)
-            .execute(&state.pool)
-            .await?;
+        sqlx::query(
+            r#"UPDATE "Risk" SET status = $1::"RiskStatus", "updatedAt" = NOW() WHERE id = $2"#,
+        )
+        .bind(st.as_str())
+        .bind(&body.id)
+        .execute(&state.pool)
+        .await?;
     }
     if let (Some(rl), Some(ri)) = (body.residual_likelihood, body.residual_impact) {
         sqlx::query(r#"UPDATE "Risk" SET "residualLikelihood" = $1, "residualImpact" = $2, "updatedAt" = NOW() WHERE id = $3"#)
@@ -220,9 +237,18 @@ pub async fn update_risk(
     Ok(Json(json!({ "ok": true })).into_response())
 }
 
-pub async fn export_risks_csv(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+pub async fn export_risks_csv(
+    State(state): State<AppState>,
+    jar: CookieJar,
+) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let rows: Vec<(String, String, String, String, i32, i32, i32, i32, String)> = sqlx::query_as(
         r#"
@@ -293,7 +319,13 @@ pub async fn import_risks_csv(
     Json(body): Json<CsvBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::RisksWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::RisksWrite),
+    )
+    .await?;
 
     let parsed = parse_csv(&body.csv);
     let mut imported = 0usize;
@@ -320,10 +352,26 @@ pub async fn import_risks_csv(
             .cloned()
             .unwrap_or_else(|| format!("RSK-{}", (Utc::now().timestamp_millis() % 9000) + 1000));
 
-        let inh_l = row.get("inherentLikelihood").and_then(|s| s.parse().ok()).unwrap_or(3).clamp(1, 5);
-        let inh_i = row.get("inherentImpact").and_then(|s| s.parse().ok()).unwrap_or(3).clamp(1, 5);
-        let res_l = row.get("residualLikelihood").and_then(|s| s.parse().ok()).unwrap_or(2).clamp(1, 5);
-        let res_i = row.get("residualImpact").and_then(|s| s.parse().ok()).unwrap_or(2).clamp(1, 5);
+        let inh_l = row
+            .get("inherentLikelihood")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(3)
+            .clamp(1, 5);
+        let inh_i = row
+            .get("inherentImpact")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(3)
+            .clamp(1, 5);
+        let res_l = row
+            .get("residualLikelihood")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(2)
+            .clamp(1, 5);
+        let res_i = row
+            .get("residualImpact")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(2)
+            .clamp(1, 5);
 
         sqlx::query(
             r#"
@@ -356,19 +404,33 @@ pub async fn import_risks_csv(
 
 pub async fn list_controls(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
-    let rows: Vec<(String, String, String, String, String, Option<DateTime<Utc>>, String, Option<String>)> =
-        sqlx::query_as(
-            r#"
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<DateTime<Utc>>,
+        String,
+        Option<String>,
+    )> = sqlx::query_as(
+        r#"
             SELECT id, "controlCode", title, description, "testFrequency",
                    "lastTestedAt", effectiveness::text, "testNotes"
             FROM "Control"
             ORDER BY "controlCode" ASC
             "#,
-        )
-        .fetch_all(&state.pool)
-        .await?;
+    )
+    .fetch_all(&state.pool)
+    .await?;
 
     let controls: Vec<_> = rows
         .into_iter()
@@ -404,12 +466,19 @@ pub async fn create_control(
     Json(body): Json<CreateControlBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::ControlsTest)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::ControlsTest),
+    )
+    .await?;
 
     let id = uuid::Uuid::new_v4().to_string();
-    let code = body.control_code.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-        format!("CTL-{}", (Utc::now().timestamp_millis() % 900) + 100)
-    });
+    let code = body
+        .control_code
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("CTL-{}", (Utc::now().timestamp_millis() % 900) + 100));
 
     sqlx::query(
         r#"
@@ -427,7 +496,11 @@ pub async fn create_control(
     .execute(&state.pool)
     .await?;
 
-    Ok((StatusCode::CREATED, Json(json!({ "control": { "id": id, "controlCode": code } }))).into_response())
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "control": { "id": id, "controlCode": code } })),
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -444,7 +517,13 @@ pub async fn patch_control(
     Json(body): Json<TestControlBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::ControlsTest)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::ControlsTest),
+    )
+    .await?;
 
     let eff = ControlEffectiveness::from_str_opt(&body.effectiveness)
         .ok_or_else(|| AppError::BadRequest("Invalid effectiveness.".to_string()))?;
@@ -467,7 +546,13 @@ pub async fn patch_control(
 
 pub async fn list_incidents(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let rows: Vec<(
         String,
@@ -536,7 +621,13 @@ pub async fn create_incident(
     Json(body): Json<CreateIncidentBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::IncidentsWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::IncidentsWrite),
+    )
+    .await?;
 
     let id = uuid::Uuid::new_v4().to_string();
     let code = format!("INC-{}", (Utc::now().timestamp_millis() % 9000) + 1000);
@@ -566,7 +657,11 @@ pub async fn create_incident(
     .execute(&state.pool)
     .await?;
 
-    Ok((StatusCode::CREATED, Json(json!({ "incident": { "id": id, "incidentCode": code } }))).into_response())
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "incident": { "id": id, "incidentCode": code } })),
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -584,7 +679,13 @@ pub async fn patch_incident(
     Json(body): Json<PatchIncidentBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::IncidentsWrite)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::IncidentsWrite),
+    )
+    .await?;
 
     let st = IncidentStatus::from_str_opt(&body.status)
         .ok_or_else(|| AppError::BadRequest("Invalid incident status.".to_string()))?;
@@ -611,20 +712,34 @@ pub async fn patch_incident(
 
 pub async fn list_actions(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
-    let rows: Vec<(String, String, Option<String>, Option<String>, DateTime<Utc>, String, String, Option<String>)> =
-        sqlx::query_as(
-            r#"
+    let rows: Vec<(
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        DateTime<Utc>,
+        String,
+        String,
+        Option<String>,
+    )> = sqlx::query_as(
+        r#"
             SELECT act.id, act.title, act.description, act."assetId", act."dueDate",
                    act.status::text, act."sourceType", a."assetCode"
             FROM "Action" act
             LEFT JOIN "AIAsset" a ON a.id = act."assetId"
             ORDER BY act."dueDate" ASC
             "#,
-        )
-        .fetch_all(&state.pool)
-        .await?;
+    )
+    .fetch_all(&state.pool)
+    .await?;
 
     let actions: Vec<_> = rows
         .into_iter()
@@ -661,7 +776,13 @@ pub async fn create_action(
     Json(body): Json<CreateActionBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::ActionsWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::ActionsWrite),
+    )
+    .await?;
 
     let id = uuid::Uuid::new_v4().to_string();
     let due = body
@@ -704,16 +825,24 @@ pub async fn patch_action(
     Json(body): Json<PatchActionBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::ActionsWrite)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::ActionsWrite),
+    )
+    .await?;
 
     let st = ActionStatus::from_str_opt(&body.status)
         .ok_or_else(|| AppError::BadRequest("Invalid action status.".to_string()))?;
 
-    sqlx::query(r#"UPDATE "Action" SET status = $1::"ActionStatus", "updatedAt" = NOW() WHERE id = $2"#)
-        .bind(st.as_str())
-        .bind(&body.id)
-        .execute(&state.pool)
-        .await?;
+    sqlx::query(
+        r#"UPDATE "Action" SET status = $1::"ActionStatus", "updatedAt" = NOW() WHERE id = $2"#,
+    )
+    .bind(st.as_str())
+    .bind(&body.id)
+    .execute(&state.pool)
+    .await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }

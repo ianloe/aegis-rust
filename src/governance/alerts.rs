@@ -35,10 +35,10 @@ pub async fn dispatch_alert(
     .fetch_optional(pool)
     .await?;
 
-    if let Some((is_enabled, _, _, _)) = &rule {
-        if !is_enabled {
-            return Ok(None);
-        }
+    if let Some((is_enabled, _, _, _)) = &rule
+        && !is_enabled
+    {
+        return Ok(None);
     }
 
     let channel = rule
@@ -156,11 +156,10 @@ pub async fn run_governance_digest_alerts(
     .fetch_all(pool)
     .await?;
 
-    let appetite_row: Option<(serde_json::Value,)> = sqlx::query_as(
-        r#"SELECT "valueJson" FROM "GovernanceConfig" WHERE key = 'RISK_APPETITE'"#,
-    )
-    .fetch_optional(pool)
-    .await?;
+    let appetite_row: Option<(serde_json::Value,)> =
+        sqlx::query_as(r#"SELECT "valueJson" FROM "GovernanceConfig" WHERE key = 'RISK_APPETITE'"#)
+            .fetch_optional(pool)
+            .await?;
 
     let max_acceptable = appetite_row
         .and_then(|(v,)| v.get("maxAcceptableResidualScore").and_then(|x| x.as_i64()))

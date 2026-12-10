@@ -113,12 +113,7 @@ pub fn assign_performance_profile(
         input.collaboration_effectiveness,
     ];
     let core_avg_score = round2(core_scores.iter().sum::<f64>() / 3.0);
-    let min_core_score = round2(
-        core_scores
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, f64::min),
-    );
+    let min_core_score = round2(core_scores.iter().copied().fold(f64::INFINITY, f64::min));
 
     let traj = compute_improvement_trajectory(
         core_avg_score,
@@ -162,7 +157,10 @@ pub fn assign_performance_profile(
         };
         let rule = &candidate.rule_config;
         if rule.require_boundary_passed && !input.boundary_passed {
-            failure_reasons.push(format!("{} requires Boundary Adherence pass", candidate.name));
+            failure_reasons.push(format!(
+                "{} requires Boundary Adherence pass",
+                candidate.name
+            ));
             continue;
         }
         if input.open_breach_count > rule.max_open_breaches {
@@ -206,7 +204,11 @@ pub fn assign_performance_profile(
             rule.min_avg_score,
             min_core_score,
             rule.min_dimension_score,
-            if input.boundary_passed { "passed" } else { "failed" },
+            if input.boundary_passed {
+                "passed"
+            } else {
+                "failed"
+            },
             traj.trajectory.as_str().to_lowercase()
         );
         let context_note = if failure_reasons.is_empty() {

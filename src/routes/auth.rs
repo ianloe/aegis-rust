@@ -280,13 +280,7 @@ pub async fn login(
             .fetch_optional(&state.pool)
             .await?;
 
-            let valid_user = user_row.and_then(|row| {
-                if row.4 && verify_password(&password, &row.3) {
-                    Some(row)
-                } else {
-                    None
-                }
-            });
+            let valid_user = user_row.filter(|row| row.4 && verify_password(&password, &row.3));
 
             let Some((
                 id,

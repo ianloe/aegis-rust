@@ -164,8 +164,12 @@ pub async fn record_boundary_breach(
         if !profiles.is_empty() {
             let evaluation = assign_performance_profile(
                 &AppraisalEvaluationInput {
-                    task_competence: *score_map.get(&AaefDimension::TaskCompetence).unwrap_or(&2.5),
-                    judgement_quality: *score_map.get(&AaefDimension::JudgementQuality).unwrap_or(&2.5),
+                    task_competence: *score_map
+                        .get(&AaefDimension::TaskCompetence)
+                        .unwrap_or(&2.5),
+                    judgement_quality: *score_map
+                        .get(&AaefDimension::JudgementQuality)
+                        .unwrap_or(&2.5),
                     collaboration_effectiveness: *score_map
                         .get(&AaefDimension::CollaborationEffectiveness)
                         .unwrap_or(&2.5),
@@ -185,7 +189,10 @@ pub async fn record_boundary_breach(
                 WHERE "appraisalId" = $2 AND dimension::text = 'BOUNDARY_ADHERENCE'
                 "#,
             )
-            .bind(format!("Boundary breach logged ({}): {}", params.severity, desc))
+            .bind(format!(
+                "Boundary breach logged ({}): {}",
+                params.severity, desc
+            ))
             .bind(&appraisal_id)
             .execute(&mut **tx)
             .await?;

@@ -71,7 +71,13 @@ pub async fn list_assets(
     Query(q): Query<AssetsQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let rows: Vec<AssetListRow> = sqlx::query_as(
         r#"
@@ -108,20 +114,23 @@ pub async fn list_assets(
             ) {
                 return false;
             }
-            if let Some(ref bu) = q.business_unit_id {
-                if !bu.is_empty() && &r.business_unit_id != bu {
-                    return false;
-                }
+            if let Some(ref bu) = q.business_unit_id
+                && !bu.is_empty()
+                && &r.business_unit_id != bu
+            {
+                return false;
             }
-            if let Some(ref country) = q.country {
-                if !country.is_empty() && &r.country != country {
-                    return false;
-                }
+            if let Some(ref country) = q.country
+                && !country.is_empty()
+                && &r.country != country
+            {
+                return false;
             }
-            if let Some(ref stage) = q.lifecycle_stage {
-                if !stage.is_empty() && &r.lifecycle_stage != stage {
-                    return false;
-                }
+            if let Some(ref stage) = q.lifecycle_stage
+                && !stage.is_empty()
+                && &r.lifecycle_stage != stage
+            {
+                return false;
             }
             if let Some(ref is_ag) = q.is_agent {
                 if is_ag == "true" && !r.is_agent {
@@ -206,7 +215,13 @@ pub async fn create_asset(
     Json(body): Json<CreateAssetBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsWrite),
+    )
+    .await?;
 
     if body.name.trim().is_empty() {
         return Err(AppError::BadRequest("Asset name is required.".to_string()));
@@ -233,10 +248,13 @@ pub async fn create_asset(
             .ok_or_else(|| AppError::BadRequest("No business unit configured.".to_string()))?
     };
 
-    let asset_code = body.asset_code.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-        let num = (Utc::now().timestamp_millis() % 9000) + 1000;
-        format!("AI-{num}")
-    });
+    let asset_code = body
+        .asset_code
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            let num = (Utc::now().timestamp_millis() % 9000) + 1000;
+            format!("AI-{num}")
+        });
 
     let asset_type = body
         .asset_type
@@ -270,7 +288,9 @@ pub async fn create_asset(
         .unwrap_or(Currency::Sgd);
 
     let id = uuid::Uuid::new_v4().to_string();
-    let is_agent = body.is_agent.unwrap_or(asset_type == AssetType::AutonomousAgent);
+    let is_agent = body
+        .is_agent
+        .unwrap_or(asset_type == AssetType::AutonomousAgent);
     let owner_id = body.owner_id.or_else(|| {
         if session.role == RoleCode::AssetOwner {
             Some(session.id.clone())
@@ -304,7 +324,7 @@ pub async fn create_asset(
     .bind(lifecycle_stage.as_str())
     .bind(autonomy_level.as_str())
     .bind(data_sensitivity.as_str())
-    .bind(&body.jurisdictions.unwrap_or_default())
+    .bind(body.jurisdictions.unwrap_or_default())
     .bind(sourcing_type.as_str())
     .bind(&body.vendor_name)
     .bind(is_agent)
@@ -365,7 +385,13 @@ pub async fn get_asset(
     Path(id): Path<String>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let row: Option<AssetDetailRow> = sqlx::query_as(
         r#"
@@ -398,7 +424,9 @@ pub async fn get_asset(
         r.overseer_id.as_deref(),
         &r.business_unit_id,
     ) {
-        return Err(AppError::Forbidden("Access denied for this asset.".to_string()));
+        return Err(AppError::Forbidden(
+            "Access denied for this asset.".to_string(),
+        ));
     }
 
     Ok(Json(json!({
@@ -449,7 +477,13 @@ pub async fn update_asset(
     Json(body): Json<UpdateAssetBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsWrite),
+    )
+    .await?;
 
     let existing: Option<(String, Option<String>, Option<String>, String)> = sqlx::query_as(
         r#"SELECT id, "ownerId", "overseerId", "businessUnitId" FROM "AIAsset" WHERE id = $1"#,
@@ -470,7 +504,9 @@ pub async fn update_asset(
         overseer_id.as_deref(),
         &bu_id,
     ) {
-        return Err(AppError::Forbidden("Insufficient permissions for this asset.".to_string()));
+        return Err(AppError::Forbidden(
+            "Insufficient permissions for this asset.".to_string(),
+        ));
     }
 
     if let Some(name) = body.name {
@@ -487,14 +523,22 @@ pub async fn update_asset(
             .execute(&state.pool)
             .await?;
     }
-    if let Some(stage) = body.lifecycle_stage.as_deref().and_then(LifecycleStage::from_str_opt) {
+    if let Some(stage) = body
+        .lifecycle_stage
+        .as_deref()
+        .and_then(LifecycleStage::from_str_opt)
+    {
         sqlx::query(r#"UPDATE "AIAsset" SET "lifecycleStage" = $1::"LifecycleStage", "updatedAt" = NOW() WHERE id = $2"#)
             .bind(stage.as_str())
             .bind(&asset_id)
             .execute(&state.pool)
             .await?;
     }
-    if let Some(aut) = body.autonomy_level.as_deref().and_then(AutonomyLevel::from_str_opt) {
+    if let Some(aut) = body
+        .autonomy_level
+        .as_deref()
+        .and_then(AutonomyLevel::from_str_opt)
+    {
         sqlx::query(r#"UPDATE "AIAsset" SET "autonomyLevel" = $1::"AutonomyLevel", "updatedAt" = NOW() WHERE id = $2"#)
             .bind(aut.as_str())
             .bind(&asset_id)
@@ -539,7 +583,13 @@ pub async fn delete_asset(
     Path(id): Path<String>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     sqlx::query(r#"DELETE FROM "AIAsset" WHERE id = $1"#)
         .bind(&id)
@@ -621,7 +671,13 @@ pub async fn patch_asset_gate(
     Json(body): Json<PatchGateBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsWrite),
+    )
+    .await?;
 
     let next_gate = RuntimeGateStatus::from_str_opt(&body.runtime_gate_status)
         .ok_or_else(|| AppError::BadRequest("Invalid runtimeGateStatus.".to_string()))?;
@@ -658,9 +714,18 @@ pub async fn patch_asset_gate(
     Ok(Json(json!({ "ok": true, "runtimeGateStatus": next_gate.as_str() })).into_response())
 }
 
-pub async fn export_assets_csv(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+pub async fn export_assets_csv(
+    State(state): State<AppState>,
+    jar: CookieJar,
+) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let rows: Vec<(
         String,
@@ -754,15 +819,20 @@ pub async fn import_assets_csv(
     Json(body): Json<CsvImportBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsWrite),
+    )
+    .await?;
 
     let parsed = parse_csv(&body.csv);
     let mut imported = 0usize;
 
-    let default_bu: Option<(String,)> =
-        sqlx::query_as(r#"SELECT id FROM "BusinessUnit" LIMIT 1"#)
-            .fetch_optional(&state.pool)
-            .await?;
+    let default_bu: Option<(String,)> = sqlx::query_as(r#"SELECT id FROM "BusinessUnit" LIMIT 1"#)
+        .fetch_optional(&state.pool)
+        .await?;
     let default_bu_id = default_bu
         .map(|r| r.0)
         .ok_or_else(|| AppError::BadRequest("No business unit exists.".to_string()))?;

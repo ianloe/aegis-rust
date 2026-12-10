@@ -52,20 +52,21 @@ pub fn parse_csv(input: &str) -> ParsedCsv {
         .unwrap_or_default();
 
     let mut rows = Vec::new();
-    for result in rdr.records() {
-        if let Ok(record) = result {
-            if record.iter().all(|c| c.trim().is_empty()) {
-                continue;
-            }
-            let mut map = HashMap::new();
-            for (idx, h) in headers.iter().enumerate() {
-                map.insert(
-                    h.clone(),
-                    record.get(idx).map(|s| s.trim().to_string()).unwrap_or_default(),
-                );
-            }
-            rows.push(map);
+    for record in rdr.records().flatten() {
+        if record.iter().all(|c| c.trim().is_empty()) {
+            continue;
         }
+        let mut map = HashMap::new();
+        for (idx, h) in headers.iter().enumerate() {
+            map.insert(
+                h.clone(),
+                record
+                    .get(idx)
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_default(),
+            );
+        }
+        rows.push(map);
     }
 
     ParsedCsv { headers, rows }

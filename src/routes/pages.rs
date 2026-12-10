@@ -123,7 +123,8 @@ pub async fn dashboard_page(State(state): State<AppState>, jar: CookieJar) -> Re
                 actual_amount: r.1,
                 currency: Currency::from_str_opt(&r.2).unwrap_or(Currency::Sgd),
                 quarter: r.3,
-                confidence: ValueConfidence::from_str_opt(&r.4).unwrap_or(ValueConfidence::Estimated),
+                confidence: ValueConfidence::from_str_opt(&r.4)
+                    .unwrap_or(ValueConfidence::Estimated),
             })
             .collect::<Vec<_>>(),
         &risk_rows
@@ -237,18 +238,26 @@ pub async fn asset_detail_page(
         Err(redir) => return redir,
     };
 
-    let row: Option<(String, String, String, String, String, String, String, String)> =
-        sqlx::query_as(
-            r#"
+    let row: Option<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    )> = sqlx::query_as(
+        r#"
             SELECT id, "assetCode", name, description, "assetType"::text,
                    "lifecycleStage"::text, "autonomyLevel"::text, "runtimeGateStatus"::text
             FROM "AIAsset" WHERE id = $1 OR "assetCode" = $1
             "#,
-        )
-        .bind(&id)
-        .fetch_optional(&state.pool)
-        .await
-        .unwrap_or(None);
+    )
+    .bind(&id)
+    .fetch_optional(&state.pool)
+    .await
+    .unwrap_or(None);
 
     let Some(r) = row else {
         return Redirect::to("/assets").into_response();
@@ -332,14 +341,34 @@ macro_rules! page_template {
 page_template!(FrameTemplate, "frame.html", frame_page, "frame");
 page_template!(AaefTemplate, "aaef.html", aaef_page, "aaef");
 page_template!(RisksTemplate, "risks.html", risks_page, "risks");
-page_template!(ComplianceTemplate, "compliance.html", compliance_page, "compliance");
+page_template!(
+    ComplianceTemplate,
+    "compliance.html",
+    compliance_page,
+    "compliance"
+);
 page_template!(RoiTemplate, "roi.html", roi_page, "roi");
-page_template!(AssuranceTemplate, "assurance.html", assurance_page, "assurance");
-page_template!(ShadowAiTemplate, "shadow_ai.html", shadow_ai_page, "shadow-ai");
+page_template!(
+    AssuranceTemplate,
+    "assurance.html",
+    assurance_page,
+    "assurance"
+);
+page_template!(
+    ShadowAiTemplate,
+    "shadow_ai.html",
+    shadow_ai_page,
+    "shadow-ai"
+);
 page_template!(QueueTemplate, "queue.html", queue_page, "queue");
 page_template!(VendorsTemplate, "vendors.html", vendors_page, "vendors");
 page_template!(EvidenceTemplate, "evidence.html", evidence_page, "evidence");
-page_template!(IntegrationsTemplate, "integrations.html", integrations_page, "integrations");
+page_template!(
+    IntegrationsTemplate,
+    "integrations.html",
+    integrations_page,
+    "integrations"
+);
 page_template!(AuditTemplate, "audit.html", audit_page, "audit");
 page_template!(AdminTemplate, "admin.html", admin_page, "admin");
 page_template!(SecurityTemplate, "security.html", security_page, "security");

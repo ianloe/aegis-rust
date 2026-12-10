@@ -3,11 +3,8 @@ use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use aegis_rust::{
-    auth::rate_limit::RateLimiter,
-    config::AppConfig,
-    db::seed::seed_reference_config,
-    routes::build_router,
-    state::AppState,
+    auth::rate_limit::RateLimiter, config::AppConfig, db::seed::seed_reference_config,
+    routes::build_router, state::AppState,
 };
 
 #[tokio::main]

@@ -129,7 +129,9 @@ pub fn evaluate_role_health(
             let age_days = (now - reviewed_at).num_days();
             if age_days > max_age_days {
                 is_lapsed = true;
-                flags.push(format!("Roles review lapsed ({age_days} days > {max_age_days}d)"));
+                flags.push(format!(
+                    "Roles review lapsed ({age_days} days > {max_age_days}d)"
+                ));
             }
         }
     }

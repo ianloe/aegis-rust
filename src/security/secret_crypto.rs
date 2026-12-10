@@ -111,10 +111,10 @@ pub fn decrypt_secret(cfg: &AppConfig, stored: Option<&str>) -> String {
     for key_bytes in decryption_keys(cfg) {
         let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
         let cipher = Aes256Gcm::new(key);
-        if let Ok(pt) = cipher.decrypt(nonce, combined.as_slice()) {
-            if let Ok(s) = String::from_utf8(pt) {
-                return s;
-            }
+        if let Ok(pt) = cipher.decrypt(nonce, combined.as_slice())
+            && let Ok(s) = String::from_utf8(pt)
+        {
+            return s;
         }
     }
 

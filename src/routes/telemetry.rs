@@ -31,9 +31,18 @@ use crate::{
     state::AppState,
 };
 
-pub async fn list_telemetry_keys(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+pub async fn list_telemetry_keys(
+    State(state): State<AppState>,
+    jar: CookieJar,
+) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     let rows: Vec<(
         String,
@@ -91,7 +100,13 @@ pub async fn create_telemetry_key(
     Json(body): Json<CreateTelemetryKeyBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     let mut rand_bytes = [0u8; 24];
     rand::thread_rng().fill_bytes(&mut rand_bytes);
@@ -99,7 +114,9 @@ pub async fn create_telemetry_key(
     let key_prefix = raw_key.chars().take(12).collect::<String>();
     let key_hash = hash_telemetry_token(&raw_key);
     let id = uuid::Uuid::new_v4().to_string();
-    let allowed = body.allowed_asset_codes.unwrap_or_else(|| vec!["*".to_string()]);
+    let allowed = body
+        .allowed_asset_codes
+        .unwrap_or_else(|| vec!["*".to_string()]);
     let expires_at = body
         .expires_in_days
         .map(|d| Utc::now() + chrono::Duration::days(d));
@@ -163,7 +180,13 @@ pub async fn patch_telemetry_key(
     Json(body): Json<ToggleKeyBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     sqlx::query(r#"UPDATE "TelemetryApiKey" SET "isActive" = $1 WHERE id = $2"#)
         .bind(body.is_active)
@@ -185,7 +208,13 @@ pub async fn delete_telemetry_key(
     Query(q): Query<IdQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
 
     sqlx::query(r#"DELETE FROM "TelemetryApiKey" WHERE id = $1"#)
         .bind(&q.id)
@@ -255,7 +284,8 @@ pub async fn ingest_telemetry(
         .quarter
         .unwrap_or_else(|| get_current_quarter(Utc::now()));
     let mut alerts_to_dispatch = Vec::new();
-    let mut next_gate = RuntimeGateStatus::from_str_opt(&gate_str).unwrap_or(RuntimeGateStatus::Allow);
+    let mut next_gate =
+        RuntimeGateStatus::from_str_opt(&gate_str).unwrap_or(RuntimeGateStatus::Allow);
 
     let mut tx = state.pool.begin().await?;
 
@@ -295,12 +325,12 @@ pub async fn ingest_telemetry(
     }
 
     if let Some(benefit) = body.benefit_amount.filter(|&b| b > 0.0) {
-        if let Some(max_b) = auth.max_benefit_amount {
-            if benefit > max_b {
-                return Err(AppError::Forbidden(format!(
-                    "Benefit amount {benefit} exceeds key limit {max_b}."
-                )));
-            }
+        if let Some(max_b) = auth.max_benefit_amount
+            && benefit > max_b
+        {
+            return Err(AppError::Forbidden(format!(
+                "Benefit amount {benefit} exceeds key limit {max_b}."
+            )));
         }
         let cur = body
             .currency
@@ -462,7 +492,8 @@ pub async fn ingest_pydantic(
         }
 
         if ev.status == "breach" {
-            let cur_gate = RuntimeGateStatus::from_str_opt(&gate_str).unwrap_or(RuntimeGateStatus::Allow);
+            let cur_gate =
+                RuntimeGateStatus::from_str_opt(&gate_str).unwrap_or(RuntimeGateStatus::Allow);
             let res = record_boundary_breach(
                 &mut tx,
                 RecordBoundaryBreachParams {
@@ -623,7 +654,8 @@ pub async fn ingest_mcp_a2a(
     .await?;
 
     if !eval.allowed {
-        let cur_gate = RuntimeGateStatus::from_str_opt(&gate_str).unwrap_or(RuntimeGateStatus::Allow);
+        let cur_gate =
+            RuntimeGateStatus::from_str_opt(&gate_str).unwrap_or(RuntimeGateStatus::Allow);
         let mut tx = state.pool.begin().await?;
         let res = record_boundary_breach(
             &mut tx,

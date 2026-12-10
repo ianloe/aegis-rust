@@ -86,7 +86,11 @@ pub fn convert_currency(amount: f64, from: Currency, to: Currency, usd_to_sgd_ra
     if from == to {
         return amount;
     }
-    let rate = if usd_to_sgd_rate == 0.0 { 1.34 } else { usd_to_sgd_rate };
+    let rate = if usd_to_sgd_rate == 0.0 {
+        1.34
+    } else {
+        usd_to_sgd_rate
+    };
     match (from, to) {
         (Currency::Usd, Currency::Sgd) => amount * rate,
         (Currency::Sgd, Currency::Usd) => amount / rate,

@@ -22,7 +22,13 @@ use crate::{
 
 pub async fn get_assurance(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let bom: Vec<(String, String, String, String, String, Option<String>, bool)> = sqlx::query_as(
         r#"SELECT id, "assetId", "componentType"::text, name, version, provider, "isApproved" FROM "AiBomComponent" ORDER BY "createdAt" DESC"#,
@@ -98,12 +104,15 @@ pub async fn post_assurance(
     Json(body): Json<Value>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsWrite),
+    )
+    .await?;
 
-    let kind = body
-        .get("kind")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("");
     let id = uuid::Uuid::new_v4().to_string();
 
     match kind {
@@ -114,7 +123,10 @@ pub async fn post_assurance(
                 .and_then(|v| v.as_str())
                 .and_then(BomComponentType::from_str_opt)
                 .unwrap_or(BomComponentType::Model);
-            let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("Component");
+            let name = body
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Component");
             sqlx::query(
                 r#"INSERT INTO "AiBomComponent" (id, "assetId", "componentType", name, version, provider, "isApproved", "createdAt", "updatedAt") VALUES ($1, $2, $3::"BomComponentType", $4, $5, $6, $7, NOW(), NOW())"#,
             )
@@ -161,7 +173,10 @@ pub async fn post_assurance(
                 .and_then(EvalType::from_str_opt)
                 .unwrap_or(EvalType::RedTeam);
             let pass_rate = body.get("passRate").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let threshold = body.get("threshold").and_then(|v| v.as_f64()).unwrap_or(85.0);
+            let threshold = body
+                .get("threshold")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(85.0);
             sqlx::query(
                 r#"INSERT INTO "EvalScorecard" (id, "assetId", "suiteName", "evalType", "passRate", threshold, passed, notes, "evaluatedAt", "createdAt") VALUES ($1, $2, $3, $4::"EvalType", $5, $6, $7, $8, NOW(), NOW())"#,
             )
@@ -213,7 +228,11 @@ pub async fn post_assurance(
             let tools: Vec<String> = body
                 .get("allowedTools")
                 .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(ToString::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(ToString::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
             sqlx::query(
                 r#"INSERT INTO "McpServerPolicy" (id, "assetId", "serverName", "allowedTools", "riskTier", "requiresHitl", "isApproved", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5::"McpToolRiskTier", $6, $7, NOW(), NOW())"#,
@@ -229,11 +248,18 @@ pub async fn post_assurance(
             .await?;
         }
         "A2A" => {
-            let asset_id = body.get("sourceAssetId").and_then(|v| v.as_str()).unwrap_or("");
+            let asset_id = body
+                .get("sourceAssetId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             let skills: Vec<String> = body
                 .get("allowedSkills")
                 .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(ToString::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(ToString::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
             sqlx::query(
                 r#"INSERT INTO "A2aPeerLink" (id, "sourceAssetId", "targetName", "allowedSkills", "maxHopDepth", "allowPiiSharing", "isApproved", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())"#,
@@ -260,7 +286,13 @@ pub async fn patch_assurance(
     Json(body): Json<Value>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsWrite),
+    )
+    .await?;
 
     let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("");
     let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
@@ -293,7 +325,13 @@ pub async fn delete_assurance(
     Query(q): Query<DeleteAssuranceQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsWrite),
+    )
+    .await?;
 
     let table = match q.kind.as_str() {
         "BOM" => Some("AiBomComponent"),

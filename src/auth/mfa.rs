@@ -104,10 +104,10 @@ pub fn verify_totp_code_with_step(
     let base_step = timestamp_ms / 1000 / 30;
     for offset in -window..=window {
         let step = base_step + offset;
-        if let Some(last) = last_used_step {
-            if step <= last {
-                continue;
-            }
+        if let Some(last) = last_used_step
+            && step <= last
+        {
+            continue;
         }
         let candidate = generate_totp_code(secret, step * 30_000, 30);
         if candidate.as_bytes().ct_eq(normalized.as_bytes()).into() {

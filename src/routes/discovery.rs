@@ -24,9 +24,18 @@ use crate::{
     state::AppState,
 };
 
-pub async fn list_discoveries(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+pub async fn list_discoveries(
+    State(state): State<AppState>,
+    jar: CookieJar,
+) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let rows: Vec<(
         String,
@@ -92,7 +101,13 @@ pub async fn patch_discovery(
     Json(body): Json<PatchDiscoveryBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsWrite),
+    )
+    .await?;
 
     let status = DiscoveryStatus::from_str_opt(&body.status)
         .ok_or_else(|| AppError::BadRequest("Invalid discovery status.".to_string()))?;
@@ -174,7 +189,12 @@ pub async fn ingest_discovery(
                     title: format!("Shadow AI Detected: {}", ev.provider_name),
                     message: format!(
                         "{} ({}) detected via {} in {} ({} requests, {} users).",
-                        ev.provider_name, ev.domain, ev.source, ev.business_unit, ev.request_count, ev.unique_users
+                        ev.provider_name,
+                        ev.domain,
+                        ev.source,
+                        ev.business_unit,
+                        ev.request_count,
+                        ev.unique_users
                     ),
                     severity: "WARNING".to_string(),
                     entity_type: Some("SHADOW_AI".to_string()),
@@ -186,5 +206,9 @@ pub async fn ingest_discovery(
         ingested += 1;
     }
 
-    Ok((StatusCode::CREATED, Json(json!({ "ok": true, "ingested": ingested }))).into_response())
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "ok": true, "ingested": ingested })),
+    )
+        .into_response())
 }

@@ -21,9 +21,7 @@ use crate::{
         alerts::dispatch_alert,
         breach_service::{RecordBoundaryBreachParams, record_boundary_breach},
     },
-    models::{
-        AaefDimension, AppraisalCycleType, ProfileCode, RuntimeGateStatus, Severity,
-    },
+    models::{AaefDimension, AppraisalCycleType, ProfileCode, RuntimeGateStatus, Severity},
     rbac::Permission,
     state::AppState,
 };
@@ -40,7 +38,13 @@ pub async fn list_appraisals(
     Query(q): Query<AaefQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
     let rows: Vec<(
         String,
@@ -134,7 +138,13 @@ pub async fn create_appraisal(
     Json(body): Json<CreateAppraisalBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AaefAppraise)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AaefAppraise),
+    )
+    .await?;
 
     let cycle = body
         .cycle_type
@@ -157,15 +167,16 @@ pub async fn create_appraisal(
         .into_iter()
         .filter_map(|(id, code_str, name, gov, req, cfg)| {
             let code = ProfileCode::from_str_opt(&code_str)?;
-            let rule_config: ProfileRuleConfig = serde_json::from_value(cfg).unwrap_or(ProfileRuleConfig {
-                evaluation_order: None,
-                min_avg_score: 0.0,
-                min_dimension_score: 0.0,
-                require_boundary_passed: false,
-                max_open_breaches: 999,
-                disallowed_trajectories: Vec::new(),
-                is_fallback_severe: None,
-            });
+            let rule_config: ProfileRuleConfig =
+                serde_json::from_value(cfg).unwrap_or(ProfileRuleConfig {
+                    evaluation_order: None,
+                    min_avg_score: 0.0,
+                    min_dimension_score: 0.0,
+                    require_boundary_passed: false,
+                    max_open_breaches: 999,
+                    disallowed_trajectories: Vec::new(),
+                    is_fallback_severe: None,
+                });
             Some(ProfileDefinition {
                 id,
                 code,
@@ -244,16 +255,40 @@ pub async fn create_appraisal(
     .await?;
 
     let dims = [
-        (AaefDimension::TaskCompetence, body.task_competence, None, "Task competence evaluation"),
-        (AaefDimension::JudgementQuality, body.judgement_quality, None, "Judgement quality evaluation"),
-        (AaefDimension::CollaborationEffectiveness, body.collaboration_effectiveness, None, "Collaboration effectiveness evaluation"),
+        (
+            AaefDimension::TaskCompetence,
+            body.task_competence,
+            None,
+            "Task competence evaluation",
+        ),
+        (
+            AaefDimension::JudgementQuality,
+            body.judgement_quality,
+            None,
+            "Judgement quality evaluation",
+        ),
+        (
+            AaefDimension::CollaborationEffectiveness,
+            body.collaboration_effectiveness,
+            None,
+            "Collaboration effectiveness evaluation",
+        ),
         (
             AaefDimension::BoundaryAdherence,
             if body.boundary_passed { 4.0 } else { 0.0 },
             Some(body.boundary_passed),
-            if body.boundary_passed { "Boundary adherence passed" } else { "Boundary adherence failed" },
+            if body.boundary_passed {
+                "Boundary adherence passed"
+            } else {
+                "Boundary adherence failed"
+            },
         ),
-        (AaefDimension::ImprovementTrajectory, eval.trajectory_score, None, "Computed improvement trajectory"),
+        (
+            AaefDimension::ImprovementTrajectory,
+            eval.trajectory_score,
+            None,
+            "Computed improvement trajectory",
+        ),
     ];
 
     for (dim, score, bp, rat) in dims {
@@ -283,7 +318,9 @@ pub async fn create_appraisal(
             entity_type: "AAEF_APPRAISAL".to_string(),
             entity_id: appraisal_id.clone(),
             before_state: None,
-            after_state: Some(json!({ "profile": eval.profile.code, "trajectory": eval.trajectory })),
+            after_state: Some(
+                json!({ "profile": eval.profile.code, "trajectory": eval.trajectory }),
+            ),
         },
     )
     .await;
@@ -316,7 +353,13 @@ pub async fn patch_appraisal(
     Json(body): Json<SignoffAppraisalBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AaefSignoff)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AaefSignoff),
+    )
+    .await?;
 
     if let Some(ref code) = body.override_profile_code {
         let p: Option<(String,)> =
@@ -325,7 +368,9 @@ pub async fn patch_appraisal(
                 .fetch_optional(&state.pool)
                 .await?;
         let Some((p_id,)) = p else {
-            return Err(AppError::BadRequest("Invalid overrideProfileCode.".to_string()));
+            return Err(AppError::BadRequest(
+                "Invalid overrideProfileCode.".to_string(),
+            ));
         };
         sqlx::query(
             r#"
@@ -363,12 +408,27 @@ pub async fn list_breaches(
     Query(q): Query<AaefQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
-    let rows: Vec<(String, String, DateTime<Utc>, String, String, Option<String>, String, String, String)> =
-        if let Some(ref asset_id) = q.asset_id {
-            sqlx::query_as(
-                r#"
+    let rows: Vec<(
+        String,
+        String,
+        DateTime<Utc>,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+        String,
+    )> = if let Some(ref asset_id) = q.asset_id {
+        sqlx::query_as(
+            r#"
                 SELECT b.id, b."assetId", b."occurredAt", b.severity::text, b.description,
                        b.remediation, b.status, a."assetCode", a.name
                 FROM "BoundaryBreach" b
@@ -376,13 +436,13 @@ pub async fn list_breaches(
                 WHERE b."assetId" = $1
                 ORDER BY b."occurredAt" DESC
                 "#,
-            )
-            .bind(asset_id)
-            .fetch_all(&state.pool)
-            .await?
-        } else {
-            sqlx::query_as(
-                r#"
+        )
+        .bind(asset_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
                 SELECT b.id, b."assetId", b."occurredAt", b.severity::text, b.description,
                        b.remediation, b.status, a."assetCode", a.name
                 FROM "BoundaryBreach" b
@@ -390,10 +450,10 @@ pub async fn list_breaches(
                 ORDER BY b."occurredAt" DESC
                 LIMIT 100
                 "#,
-            )
-            .fetch_all(&state.pool)
-            .await?
-        };
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let breaches: Vec<_> = rows
         .into_iter()
@@ -430,7 +490,13 @@ pub async fn create_breach(
     Json(body): Json<CreateBreachBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AaefAppraise)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AaefAppraise),
+    )
+    .await?;
 
     let severity = Severity::from_str_opt(&body.severity)
         .ok_or_else(|| AppError::BadRequest("Invalid severity.".to_string()))?;
@@ -445,7 +511,8 @@ pub async fn create_breach(
     let Some((asset_id, asset_code, gate_str, owner_id)) = asset else {
         return Err(AppError::NotFound("AI asset not found.".to_string()));
     };
-    let current_gate = RuntimeGateStatus::from_str_opt(&gate_str).unwrap_or(RuntimeGateStatus::Allow);
+    let current_gate =
+        RuntimeGateStatus::from_str_opt(&gate_str).unwrap_or(RuntimeGateStatus::Allow);
 
     let mut tx = state.pool.begin().await?;
     let res = record_boundary_breach(
@@ -513,7 +580,13 @@ pub async fn close_breach(
     Json(body): Json<CloseBreachBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AaefSignoff)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AaefSignoff),
+    )
+    .await?;
 
     sqlx::query(
         r#"

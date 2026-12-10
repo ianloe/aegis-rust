@@ -46,77 +46,77 @@ pub async fn authenticate_telemetry_or_session(
     session_permission: Permission,
     asset_code: Option<&str>,
 ) -> AppResult<TelemetryAuthResult> {
-    if let Some(auth_val) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
-        if let Some(raw_token) = auth_val.strip_prefix("Bearer ") {
-            let raw_token = raw_token.trim();
-            if raw_token.is_empty() {
-                return Err(AppError::Unauthorized("Empty Bearer token.".to_string()));
-            }
-            let key_hash = hash_telemetry_token(raw_token);
+    if let Some(auth_val) = headers.get("authorization").and_then(|v| v.to_str().ok())
+        && let Some(raw_token) = auth_val.strip_prefix("Bearer ")
+    {
+        let raw_token = raw_token.trim();
+        if raw_token.is_empty() {
+            return Err(AppError::Unauthorized("Empty Bearer token.".to_string()));
+        }
+        let key_hash = hash_telemetry_token(raw_token);
 
-            let row = sqlx::query_as::<
-                _,
-                (
-                    String,
-                    String,
-                    bool,
-                    Vec<String>,
-                    Option<DateTime<Utc>>,
-                    Option<f64>,
-                    String,
-                ),
-            >(
-                r#"
+        let row = sqlx::query_as::<
+            _,
+            (
+                String,
+                String,
+                bool,
+                Vec<String>,
+                Option<DateTime<Utc>>,
+                Option<f64>,
+                String,
+            ),
+        >(
+            r#"
                 SELECT k.id, k."keyPrefix", k."isActive", k."allowedAssetCodes",
                        k."expiresAt", k."maxBenefitAmount", u.id
                 FROM "TelemetryApiKey" k
                 JOIN "User" u ON u.id = k."createdById"
                 WHERE k."keyHash" = $1
                 "#,
-            )
-            .bind(&key_hash)
-            .fetch_optional(pool)
-            .await?;
+        )
+        .bind(&key_hash)
+        .fetch_optional(pool)
+        .await?;
 
-            let Some((
-                key_id,
-                key_prefix,
-                is_active,
-                allowed_asset_codes,
-                expires_at,
-                max_benefit_amount,
-                created_by_id,
-            )) = row
-            else {
-                return Err(AppError::Unauthorized(
-                    "Invalid, expired, or revoked telemetry API key.".to_string(),
-                ));
-            };
+        let Some((
+            key_id,
+            key_prefix,
+            is_active,
+            allowed_asset_codes,
+            expires_at,
+            max_benefit_amount,
+            created_by_id,
+        )) = row
+        else {
+            return Err(AppError::Unauthorized(
+                "Invalid, expired, or revoked telemetry API key.".to_string(),
+            ));
+        };
 
-            if !is_active || expires_at.map(|e| e < Utc::now()).unwrap_or(false) {
-                return Err(AppError::Unauthorized(
-                    "Invalid, expired, or revoked telemetry API key.".to_string(),
-                ));
-            }
-
-            if let Some(code) = asset_code {
-                if !is_asset_allowed_for_key(&allowed_asset_codes, code) {
-                    return Err(AppError::Forbidden(format!(
-                        "Telemetry API key is not scoped for asset \"{code}\"."
-                    )));
-                }
-            }
-
-            return Ok(TelemetryAuthResult {
-                actor_id: created_by_id,
-                actor_email: format!("telemetry:{key_prefix}"),
-                key_id: Some(key_id),
-                allowed_asset_codes,
-                max_benefit_amount,
-                session_role: None,
-                session_business_unit_id: None,
-            });
+        if !is_active || expires_at.map(|e| e < Utc::now()).unwrap_or(false) {
+            return Err(AppError::Unauthorized(
+                "Invalid, expired, or revoked telemetry API key.".to_string(),
+            ));
         }
+
+        if let Some(code) = asset_code
+            && !is_asset_allowed_for_key(&allowed_asset_codes, code)
+        {
+            return Err(AppError::Forbidden(format!(
+                "Telemetry API key is not scoped for asset \"{code}\"."
+            )));
+        }
+
+        return Ok(TelemetryAuthResult {
+            actor_id: created_by_id,
+            actor_email: format!("telemetry:{key_prefix}"),
+            key_id: Some(key_id),
+            allowed_asset_codes,
+            max_benefit_amount,
+            session_role: None,
+            session_business_unit_id: None,
+        });
     }
 
     let session = resolve_session_from_token(pool, cfg, session_token)

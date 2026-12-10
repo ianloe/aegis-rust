@@ -52,7 +52,10 @@ pub fn evaluate_stage_gate_readiness(input: &StageGateReadinessInput) -> StageGa
             label: "FRAME Authority Matrix Defined".to_string(),
             passed: input.authority_rule_count > 0,
             detail: if input.authority_rule_count > 0 {
-                format!("{} decision-right rule(s) recorded.", input.authority_rule_count)
+                format!(
+                    "{} decision-right rule(s) recorded.",
+                    input.authority_rule_count
+                )
             } else {
                 "No decision-right rules defined in the Authority Matrix.".to_string()
             },
@@ -91,9 +94,9 @@ pub fn evaluate_stage_gate_readiness(input: &StageGateReadinessInput) -> StageGa
             passed: frame_ok,
             detail: match input.latest_frame_avg {
                 None => "No FRAME assessment recorded yet.".to_string(),
-                Some(v) => format!(
-                    "Latest FRAME average is {v:.2} / 4.00 (required >= {min_frame:.1})."
-                ),
+                Some(v) => {
+                    format!("Latest FRAME average is {v:.2} / 4.00 (required >= {min_frame:.1}).")
+                }
             },
         });
     }

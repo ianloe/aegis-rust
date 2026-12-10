@@ -85,9 +85,16 @@ pub fn validate_safe_http_url(raw_url: &str, allow_private_network: bool) -> Res
     Ok(parsed)
 }
 
-pub async fn validate_safe_outbound_url(raw_url: &str, allow_private_network: bool) -> Result<Url, String> {
+pub async fn validate_safe_outbound_url(
+    raw_url: &str,
+    allow_private_network: bool,
+) -> Result<Url, String> {
     let parsed = validate_safe_http_url(raw_url, allow_private_network)?;
-    let host = parsed.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']');
+    let host = parsed
+        .host_str()
+        .unwrap_or_default()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
     if host.parse::<IpAddr>().is_ok() {
         return Ok(parsed);
     }
@@ -116,5 +123,9 @@ pub fn mask_secret_value(raw: Option<&str>) -> Option<String> {
     if trimmed.len() <= 10 {
         return Some("****".to_string());
     }
-    Some(format!("{}...{}", &trimmed[..6], &trimmed[trimmed.len() - 4..]))
+    Some(format!(
+        "{}...{}",
+        &trimmed[..6],
+        &trimmed[trimmed.len() - 4..]
+    ))
 }

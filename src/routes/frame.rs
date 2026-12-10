@@ -31,23 +31,45 @@ pub async fn list_frame_assessments(
     Query(q): Query<AssetIdQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
-    let criteria: Vec<(String, String, String, String, String, serde_json::Value, i32)> =
-        sqlx::query_as(
-            r#"
+    let criteria: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        serde_json::Value,
+        i32,
+    )> = sqlx::query_as(
+        r#"
             SELECT id, dimension::text, code, title, description, "rubricJson", "sortOrder"
             FROM "FrameCriterion"
             WHERE "isActive" = true
             ORDER BY "sortOrder" ASC
             "#,
-        )
-        .fetch_all(&state.pool)
-        .await?;
+    )
+    .fetch_all(&state.pool)
+    .await?;
 
-    let assessments: Vec<(String, String, String, DateTime<Utc>, String, f64, Option<String>, String, String)> =
-        if let Some(ref asset_id) = q.asset_id {
-            sqlx::query_as(
+    let assessments: Vec<(
+        String,
+        String,
+        String,
+        DateTime<Utc>,
+        String,
+        f64,
+        Option<String>,
+        String,
+        String,
+    )> = if let Some(ref asset_id) = q.asset_id {
+        sqlx::query_as(
                 r#"
                 SELECT f.id, f."assetId", f."assessorId", f."assessedAt", f.status, f."overallScore", f.notes,
                        a."assetCode", a.name
@@ -60,8 +82,8 @@ pub async fn list_frame_assessments(
             .bind(asset_id)
             .fetch_all(&state.pool)
             .await?
-        } else {
-            sqlx::query_as(
+    } else {
+        sqlx::query_as(
                 r#"
                 SELECT f.id, f."assetId", f."assessorId", f."assessedAt", f.status, f."overallScore", f.notes,
                        a."assetCode", a.name
@@ -73,7 +95,7 @@ pub async fn list_frame_assessments(
             )
             .fetch_all(&state.pool)
             .await?
-        };
+    };
 
     let criteria_json: Vec<_> = criteria
         .into_iter()
@@ -92,18 +114,30 @@ pub async fn list_frame_assessments(
 
     let assessments_json: Vec<_> = assessments
         .into_iter()
-        .map(|(id, asset_id, assessor_id, assessed_at, status, overall_score, notes, asset_code, asset_name)| {
-            json!({
-                "id": id,
-                "assetId": asset_id,
-                "assessorId": assessor_id,
-                "assessedAt": assessed_at,
-                "status": status,
-                "overallScore": overall_score,
-                "notes": notes,
-                "asset": { "assetCode": asset_code, "name": asset_name },
-            })
-        })
+        .map(
+            |(
+                id,
+                asset_id,
+                assessor_id,
+                assessed_at,
+                status,
+                overall_score,
+                notes,
+                asset_code,
+                asset_name,
+            )| {
+                json!({
+                    "id": id,
+                    "assetId": asset_id,
+                    "assessorId": assessor_id,
+                    "assessedAt": assessed_at,
+                    "status": status,
+                    "overallScore": overall_score,
+                    "notes": notes,
+                    "asset": { "assetCode": asset_code, "name": asset_name },
+                })
+            },
+        )
         .collect();
 
     Ok(Json(json!({
@@ -137,10 +171,18 @@ pub async fn create_frame_assessment(
     Json(body): Json<CreateFrameAssessmentBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::FrameAssess)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::FrameAssess),
+    )
+    .await?;
 
     if body.scores.is_empty() {
-        return Err(AppError::BadRequest("At least one criterion score is required.".to_string()));
+        return Err(AppError::BadRequest(
+            "At least one criterion score is required.".to_string(),
+        ));
     }
 
     let crit_rows: Vec<(String, String)> =
@@ -225,7 +267,9 @@ pub async fn create_frame_assessment(
             entity_type: "FRAME_ASSESSMENT".to_string(),
             entity_id: assessment_id.clone(),
             before_state: None,
-            after_state: Some(json!({ "assetId": body.asset_id, "overallScore": summary.overall_score })),
+            after_state: Some(
+                json!({ "assetId": body.asset_id, "overallScore": summary.overall_score }),
+            ),
         },
     )
     .await;
@@ -249,12 +293,28 @@ pub async fn list_authority_rules(
     Query(q): Query<AssetIdQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
 
-    let rows: Vec<(String, String, i32, String, String, Option<String>, DateTime<Utc>, bool, String, String)> =
-        if let Some(ref asset_id) = q.asset_id {
-            sqlx::query_as(
-                r#"
+    let rows: Vec<(
+        String,
+        String,
+        i32,
+        String,
+        String,
+        Option<String>,
+        DateTime<Utc>,
+        bool,
+        String,
+        String,
+    )> = if let Some(ref asset_id) = q.asset_id {
+        sqlx::query_as(
+            r#"
                 SELECT r.id, r."assetId", r.version, r."decisionType"::text, r."scopeDescription",
                        r.conditions, r."effectiveFrom", r."isActive", a."assetCode", a.name
                 FROM "AuthorityRule" r
@@ -262,13 +322,13 @@ pub async fn list_authority_rules(
                 WHERE r."assetId" = $1
                 ORDER BY r."createdAt" DESC
                 "#,
-            )
-            .bind(asset_id)
-            .fetch_all(&state.pool)
-            .await?
-        } else {
-            sqlx::query_as(
-                r#"
+        )
+        .bind(asset_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
                 SELECT r.id, r."assetId", r.version, r."decisionType"::text, r."scopeDescription",
                        r.conditions, r."effectiveFrom", r."isActive", a."assetCode", a.name
                 FROM "AuthorityRule" r
@@ -276,10 +336,10 @@ pub async fn list_authority_rules(
                 ORDER BY r."createdAt" DESC
                 LIMIT 200
                 "#,
-            )
-            .fetch_all(&state.pool)
-            .await?
-        };
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let rules: Vec<_> = rows
         .into_iter()
@@ -316,17 +376,22 @@ pub async fn create_authority_rule(
     Json(body): Json<CreateAuthorityRuleBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AuthorityWrite)).await?;
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AuthorityWrite),
+    )
+    .await?;
 
     let dt = AuthorityDecisionType::from_str_opt(&body.decision_type)
         .ok_or_else(|| AppError::BadRequest("Invalid decisionType.".to_string()))?;
 
-    let max_ver: (Option<i32>,) = sqlx::query_as(
-        r#"SELECT MAX(version) FROM "AuthorityRule" WHERE "assetId" = $1"#,
-    )
-    .bind(&body.asset_id)
-    .fetch_one(&state.pool)
-    .await?;
+    let max_ver: (Option<i32>,) =
+        sqlx::query_as(r#"SELECT MAX(version) FROM "AuthorityRule" WHERE "assetId" = $1"#)
+            .bind(&body.asset_id)
+            .fetch_one(&state.pool)
+            .await?;
 
     let version = max_ver.0.unwrap_or(0) + 1;
     let id = uuid::Uuid::new_v4().to_string();
@@ -362,5 +427,9 @@ pub async fn create_authority_rule(
     )
     .await;
 
-    Ok((StatusCode::CREATED, Json(json!({ "rule": { "id": id, "version": version } }))).into_response())
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "rule": { "id": id, "version": version } })),
+    )
+        .into_response())
 }

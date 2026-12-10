@@ -56,14 +56,15 @@ impl RateLimiter {
 
     pub fn peek(&self, key: &str, max_attempts: u32) -> RateLimitResult {
         let now = Instant::now();
-        if let Some(entry) = self.buckets.get(key) {
-            if now < entry.reset_at && entry.count >= max_attempts {
-                let remaining = entry.reset_at.saturating_duration_since(now);
-                return RateLimitResult {
-                    allowed: false,
-                    retry_after_seconds: remaining.as_secs().max(1),
-                };
-            }
+        if let Some(entry) = self.buckets.get(key)
+            && now < entry.reset_at
+            && entry.count >= max_attempts
+        {
+            let remaining = entry.reset_at.saturating_duration_since(now);
+            return RateLimitResult {
+                allowed: false,
+                retry_after_seconds: remaining.as_secs().max(1),
+            };
         }
         RateLimitResult {
             allowed: true,
@@ -76,10 +77,14 @@ pub fn get_client_ip(headers: &HeaderMap, trust_proxy: bool) -> Option<String> {
     if !trust_proxy {
         return None;
     }
-    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-        if let Some(first) = xff.split(',').next().map(str::trim).filter(|s| !s.is_empty()) {
-            return Some(first.to_string());
-        }
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+        && let Some(first) = xff
+            .split(',')
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        return Some(first.to_string());
     }
     headers
         .get("x-real-ip")
