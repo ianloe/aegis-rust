@@ -21,8 +21,10 @@ use crate::{
         alerts::dispatch_alert,
         breach_service::{RecordBoundaryBreachParams, record_boundary_breach},
     },
-    models::{AaefDimension, AppraisalCycleType, ProfileCode, RuntimeGateStatus, Severity},
-    rbac::Permission,
+    models::{
+        AaefDimension, AppraisalCycleType, ProfileCode, RoleCode, RuntimeGateStatus, Severity,
+    },
+    rbac::{Permission, ensure_asset_read, ensure_asset_write, load_asset_scope},
     state::AppState,
 };
 
@@ -38,7 +40,7 @@ pub async fn list_appraisals(
     Query(q): Query<AaefQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -62,6 +64,8 @@ pub async fn list_appraisals(
         String,
         Option<String>,
     )> = if let Some(ref asset_id) = q.asset_id {
+        let scope = load_asset_scope(&state.pool, asset_id).await?;
+        ensure_asset_read(&session, &scope)?;
         sqlx::query_as(
             r#"
             SELECT ap.id, ap."assetId", ap."cycleType"::text, ap."dueDate", ap."completedAt",
@@ -75,7 +79,26 @@ pub async fn list_appraisals(
             ORDER BY ap."dueDate" DESC
             "#,
         )
-        .bind(asset_id)
+        .bind(&scope.id)
+        .fetch_all(&state.pool)
+        .await?
+    } else if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+            r#"
+            SELECT ap.id, ap."assetId", ap."cycleType"::text, ap."dueDate", ap."completedAt",
+                   ap.status::text, ap."computedTrajectory"::text, ap."assignmentReason",
+                   ap."consequenceAction", ap."signedOffById", ap.notes,
+                   a."assetCode", a.name, p.name
+            FROM "AaefAppraisal" ap
+            JOIN "AIAsset" a ON a.id = ap."assetId"
+            LEFT JOIN "PerformanceProfile" p ON p.id = COALESCE(ap."overrideProfileId", ap."assignedProfileId")
+            WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+            ORDER BY ap."dueDate" DESC
+            LIMIT 100
+            "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
         .fetch_all(&state.pool)
         .await?
     } else {
@@ -145,6 +168,9 @@ pub async fn create_appraisal(
         Some(Permission::AaefAppraise),
     )
     .await?;
+
+    let scope = load_asset_scope(&state.pool, &body.asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
 
     let cycle = body
         .cycle_type
@@ -361,6 +387,17 @@ pub async fn patch_appraisal(
     )
     .await?;
 
+    let existing: Option<(String,)> =
+        sqlx::query_as(r#"SELECT "assetId" FROM "AaefAppraisal" WHERE id = $1"#)
+            .bind(&body.appraisal_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((asset_id,)) = existing else {
+        return Err(AppError::NotFound("AAEF appraisal not found.".to_string()));
+    };
+    let scope = load_asset_scope(&state.pool, &asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
+
     if let Some(ref code) = body.override_profile_code {
         let p: Option<(String,)> =
             sqlx::query_as(r#"SELECT id FROM "PerformanceProfile" WHERE code::text = $1"#)
@@ -408,7 +445,7 @@ pub async fn list_breaches(
     Query(q): Query<AaefQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -427,6 +464,8 @@ pub async fn list_breaches(
         String,
         String,
     )> = if let Some(ref asset_id) = q.asset_id {
+        let scope = load_asset_scope(&state.pool, asset_id).await?;
+        ensure_asset_read(&session, &scope)?;
         sqlx::query_as(
             r#"
                 SELECT b.id, b."assetId", b."occurredAt", b.severity::text, b.description,
@@ -437,7 +476,23 @@ pub async fn list_breaches(
                 ORDER BY b."occurredAt" DESC
                 "#,
         )
-        .bind(asset_id)
+        .bind(&scope.id)
+        .fetch_all(&state.pool)
+        .await?
+    } else if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+            r#"
+                SELECT b.id, b."assetId", b."occurredAt", b.severity::text, b.description,
+                       b.remediation, b.status, a."assetCode", a.name
+                FROM "BoundaryBreach" b
+                JOIN "AIAsset" a ON a.id = b."assetId"
+                WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+                ORDER BY b."occurredAt" DESC
+                LIMIT 100
+                "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
         .fetch_all(&state.pool)
         .await?
     } else {
@@ -497,6 +552,9 @@ pub async fn create_breach(
         Some(Permission::AaefAppraise),
     )
     .await?;
+
+    let scope = load_asset_scope(&state.pool, &body.asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
 
     let severity = Severity::from_str_opt(&body.severity)
         .ok_or_else(|| AppError::BadRequest("Invalid severity.".to_string()))?;
@@ -587,6 +645,17 @@ pub async fn close_breach(
         Some(Permission::AaefSignoff),
     )
     .await?;
+
+    let existing: Option<(String,)> =
+        sqlx::query_as(r#"SELECT "assetId" FROM "BoundaryBreach" WHERE id = $1"#)
+            .bind(&body.id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((asset_id,)) = existing else {
+        return Err(AppError::NotFound("Boundary breach not found.".to_string()));
+    };
+    let scope = load_asset_scope(&state.pool, &asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
 
     sqlx::query(
         r#"

@@ -17,15 +17,15 @@ use crate::{
     governance::risk_scoring::{RiskAppetiteThresholds, evaluate_risk_posture},
     models::{
         ActionStatus, ControlEffectiveness, IncidentStatus, RiskCategory, RiskStatus,
-        RiskTreatment, Severity,
+        RiskTreatment, RoleCode, Severity,
     },
-    rbac::Permission,
+    rbac::{Permission, ensure_asset_write, load_asset_scope},
     state::AppState,
 };
 
 pub async fn list_risks(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -50,19 +50,38 @@ pub async fn list_risks(State(state): State<AppState>, jar: CookieJar) -> AppRes
         String,
         String,
         String,
-    )> = sqlx::query_as(
-        r#"
-        SELECT r.id, r."riskCode", r."assetId", r.title, r.description, r.category::text,
-               r."inherentLikelihood", r."inherentImpact", r."residualLikelihood", r."residualImpact",
-               r."financialExposure", r.treatment::text, r."reviewDate", r.status::text,
-               a."assetCode", a.name
-        FROM "Risk" r
-        JOIN "AIAsset" a ON a.id = r."assetId"
-        ORDER BY (r."residualLikelihood" * r."residualImpact") DESC, r."riskCode" ASC
-        "#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    )> = if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+            r#"
+            SELECT r.id, r."riskCode", r."assetId", r.title, r.description, r.category::text,
+                   r."inherentLikelihood", r."inherentImpact", r."residualLikelihood", r."residualImpact",
+                   r."financialExposure", r.treatment::text, r."reviewDate", r.status::text,
+                   a."assetCode", a.name
+            FROM "Risk" r
+            JOIN "AIAsset" a ON a.id = r."assetId"
+            WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+            ORDER BY (r."residualLikelihood" * r."residualImpact") DESC, r."riskCode" ASC
+            "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT r.id, r."riskCode", r."assetId", r.title, r.description, r.category::text,
+                   r."inherentLikelihood", r."inherentImpact", r."residualLikelihood", r."residualImpact",
+                   r."financialExposure", r.treatment::text, r."reviewDate", r.status::text,
+                   a."assetCode", a.name
+            FROM "Risk" r
+            JOIN "AIAsset" a ON a.id = r."assetId"
+            ORDER BY (r."residualLikelihood" * r."residualImpact") DESC, r."riskCode" ASC
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let thresholds = RiskAppetiteThresholds::default();
     let now = Utc::now();
@@ -127,6 +146,9 @@ pub async fn create_risk(
         Some(Permission::RisksWrite),
     )
     .await?;
+
+    let scope = load_asset_scope(&state.pool, &body.asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
 
     let id = uuid::Uuid::new_v4().to_string();
     let code = body
@@ -208,13 +230,24 @@ pub async fn update_risk(
     Json(body): Json<UpdateRiskBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
         Some(Permission::RisksWrite),
     )
     .await?;
+
+    let risk_row: Option<(String,)> =
+        sqlx::query_as(r#"SELECT "assetId" FROM "Risk" WHERE id = $1"#)
+            .bind(&body.id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((asset_id,)) = risk_row else {
+        return Err(AppError::NotFound("Risk not found.".to_string()));
+    };
+    let scope = load_asset_scope(&state.pool, &asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
 
     if let Some(st) = body.status.as_deref().and_then(RiskStatus::from_str_opt) {
         sqlx::query(
@@ -242,7 +275,7 @@ pub async fn export_risks_csv(
     jar: CookieJar,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -250,18 +283,38 @@ pub async fn export_risks_csv(
     )
     .await?;
 
-    let rows: Vec<(String, String, String, String, i32, i32, i32, i32, String)> = sqlx::query_as(
-        r#"
-        SELECT r."riskCode", a."assetCode", r.title, r.category::text,
-               r."inherentLikelihood", r."inherentImpact", r."residualLikelihood", r."residualImpact",
-               r.status::text
-        FROM "Risk" r
-        JOIN "AIAsset" a ON a.id = r."assetId"
-        ORDER BY r."riskCode" ASC
-        "#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    let rows: Vec<(String, String, String, String, i32, i32, i32, i32, String)> = if session.role
+        == RoleCode::AssetOwner
+    {
+        sqlx::query_as(
+                r#"
+                SELECT r."riskCode", a."assetCode", r.title, r.category::text,
+                       r."inherentLikelihood", r."inherentImpact", r."residualLikelihood", r."residualImpact",
+                       r.status::text
+                FROM "Risk" r
+                JOIN "AIAsset" a ON a.id = r."assetId"
+                WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+                ORDER BY r."riskCode" ASC
+                "#,
+            )
+            .bind(&session.id)
+            .bind(&session.business_unit_id)
+            .fetch_all(&state.pool)
+            .await?
+    } else {
+        sqlx::query_as(
+                r#"
+                SELECT r."riskCode", a."assetCode", r.title, r.category::text,
+                       r."inherentLikelihood", r."inherentImpact", r."residualLikelihood", r."residualImpact",
+                       r.status::text
+                FROM "Risk" r
+                JOIN "AIAsset" a ON a.id = r."assetId"
+                ORDER BY r."riskCode" ASC
+                "#,
+            )
+            .fetch_all(&state.pool)
+            .await?
+    };
 
     let csv_rows: Vec<Vec<String>> = rows
         .into_iter()
@@ -345,6 +398,8 @@ pub async fn import_risks_csv(
         let Some((asset_id,)) = asset_row else {
             continue;
         };
+        let scope = load_asset_scope(&state.pool, &asset_id).await?;
+        ensure_asset_write(&session, &scope)?;
 
         let code = row
             .get("riskCode")
@@ -546,7 +601,7 @@ pub async fn patch_control(
 
 pub async fn list_incidents(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -568,18 +623,36 @@ pub async fn list_incidents(State(state): State<AppState>, jar: CookieJar) -> Ap
         Option<DateTime<Utc>>,
         String,
         String,
-    )> = sqlx::query_as(
-        r#"
-        SELECT i.id, i."incidentCode", i."assetId", i.title, i."isNearMiss", i."occurredAt",
-               i.severity::text, i.description, i.status::text, i."regulatoryFramework",
-               i."notificationDueAt", a."assetCode", a.name
-        FROM "Incident" i
-        JOIN "AIAsset" a ON a.id = i."assetId"
-        ORDER BY i."occurredAt" DESC
-        "#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    )> = if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+            r#"
+            SELECT i.id, i."incidentCode", i."assetId", i.title, i."isNearMiss", i."occurredAt",
+                   i.severity::text, i.description, i.status::text, i."regulatoryFramework",
+                   i."notificationDueAt", a."assetCode", a.name
+            FROM "Incident" i
+            JOIN "AIAsset" a ON a.id = i."assetId"
+            WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+            ORDER BY i."occurredAt" DESC
+            "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT i.id, i."incidentCode", i."assetId", i.title, i."isNearMiss", i."occurredAt",
+                   i.severity::text, i.description, i.status::text, i."regulatoryFramework",
+                   i."notificationDueAt", a."assetCode", a.name
+            FROM "Incident" i
+            JOIN "AIAsset" a ON a.id = i."assetId"
+            ORDER BY i."occurredAt" DESC
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let incidents: Vec<_> = rows
         .into_iter()
@@ -628,6 +701,9 @@ pub async fn create_incident(
         Some(Permission::IncidentsWrite),
     )
     .await?;
+
+    let scope = load_asset_scope(&state.pool, &body.asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
 
     let id = uuid::Uuid::new_v4().to_string();
     let code = format!("INC-{}", (Utc::now().timestamp_millis() % 9000) + 1000);
@@ -679,13 +755,24 @@ pub async fn patch_incident(
     Json(body): Json<PatchIncidentBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
         Some(Permission::IncidentsWrite),
     )
     .await?;
+
+    let inc_row: Option<(String,)> =
+        sqlx::query_as(r#"SELECT "assetId" FROM "Incident" WHERE id = $1"#)
+            .bind(&body.id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((asset_id,)) = inc_row else {
+        return Err(AppError::NotFound("Incident not found.".to_string()));
+    };
+    let scope = load_asset_scope(&state.pool, &asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
 
     let st = IncidentStatus::from_str_opt(&body.status)
         .ok_or_else(|| AppError::BadRequest("Invalid incident status.".to_string()))?;
@@ -712,7 +799,7 @@ pub async fn patch_incident(
 
 pub async fn list_actions(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -729,17 +816,34 @@ pub async fn list_actions(State(state): State<AppState>, jar: CookieJar) -> AppR
         String,
         String,
         Option<String>,
-    )> = sqlx::query_as(
-        r#"
+    )> = if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+            r#"
+            SELECT act.id, act.title, act.description, act."assetId", act."dueDate",
+                   act.status::text, act."sourceType", a."assetCode"
+            FROM "Action" act
+            LEFT JOIN "AIAsset" a ON a.id = act."assetId"
+            WHERE (act."ownerId" = $1 OR a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+            ORDER BY act."dueDate" ASC
+            "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
             SELECT act.id, act.title, act.description, act."assetId", act."dueDate",
                    act.status::text, act."sourceType", a."assetCode"
             FROM "Action" act
             LEFT JOIN "AIAsset" a ON a.id = act."assetId"
             ORDER BY act."dueDate" ASC
             "#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let actions: Vec<_> = rows
         .into_iter()
@@ -784,6 +888,15 @@ pub async fn create_action(
     )
     .await?;
 
+    if let Some(ref aid) = body.asset_id {
+        let scope = load_asset_scope(&state.pool, aid).await?;
+        ensure_asset_write(&session, &scope)?;
+    } else if session.role == RoleCode::AssetOwner {
+        return Err(AppError::Forbidden(
+            "Asset Owners must scope actions to an assigned asset.".to_string(),
+        ));
+    }
+
     let id = uuid::Uuid::new_v4().to_string();
     let due = body
         .due_date
@@ -825,13 +938,30 @@ pub async fn patch_action(
     Json(body): Json<PatchActionBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
         Some(Permission::ActionsWrite),
     )
     .await?;
+
+    let act_row: Option<(Option<String>, String)> =
+        sqlx::query_as(r#"SELECT "assetId", "ownerId" FROM "Action" WHERE id = $1"#)
+            .bind(&body.id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((asset_id_opt, owner_id)) = act_row else {
+        return Err(AppError::NotFound("Action not found.".to_string()));
+    };
+    if let Some(ref aid) = asset_id_opt {
+        let scope = load_asset_scope(&state.pool, aid).await?;
+        ensure_asset_write(&session, &scope)?;
+    } else if session.role == RoleCode::AssetOwner && owner_id != session.id {
+        return Err(AppError::Forbidden(
+            "Insufficient permissions for this action.".to_string(),
+        ));
+    }
 
     let st = ActionStatus::from_str_opt(&body.status)
         .ok_or_else(|| AppError::BadRequest("Invalid action status.".to_string()))?;

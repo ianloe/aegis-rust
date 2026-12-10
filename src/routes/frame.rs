@@ -14,8 +14,8 @@ use crate::{
     auth::session::{SESSION_COOKIE_NAME, require_api_session},
     error::{AppError, AppResult},
     governance::frame_scoring::{FrameScoreInput, compute_frame_summary},
-    models::{AuthorityDecisionType, FrameDimension, MetricClassification},
-    rbac::Permission,
+    models::{AuthorityDecisionType, FrameDimension, MetricClassification, RoleCode},
+    rbac::{Permission, ensure_asset_read, ensure_asset_write, load_asset_scope},
     state::AppState,
 };
 
@@ -31,7 +31,7 @@ pub async fn list_frame_assessments(
     Query(q): Query<AssetIdQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -69,6 +69,8 @@ pub async fn list_frame_assessments(
         String,
         String,
     )> = if let Some(ref asset_id) = q.asset_id {
+        let scope = load_asset_scope(&state.pool, asset_id).await?;
+        ensure_asset_read(&session, &scope)?;
         sqlx::query_as(
                 r#"
                 SELECT f.id, f."assetId", f."assessorId", f."assessedAt", f.status, f."overallScore", f.notes,
@@ -79,7 +81,23 @@ pub async fn list_frame_assessments(
                 ORDER BY f."assessedAt" DESC
                 "#,
             )
-            .bind(asset_id)
+            .bind(&scope.id)
+            .fetch_all(&state.pool)
+            .await?
+    } else if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+                r#"
+                SELECT f.id, f."assetId", f."assessorId", f."assessedAt", f.status, f."overallScore", f.notes,
+                       a."assetCode", a.name
+                FROM "FrameAssessment" f
+                JOIN "AIAsset" a ON a.id = f."assetId"
+                WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+                ORDER BY f."assessedAt" DESC
+                LIMIT 100
+                "#,
+            )
+            .bind(&session.id)
+            .bind(&session.business_unit_id)
             .fetch_all(&state.pool)
             .await?
     } else {
@@ -178,6 +196,9 @@ pub async fn create_frame_assessment(
         Some(Permission::FrameAssess),
     )
     .await?;
+
+    let scope = load_asset_scope(&state.pool, &body.asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
 
     if body.scores.is_empty() {
         return Err(AppError::BadRequest(
@@ -293,7 +314,7 @@ pub async fn list_authority_rules(
     Query(q): Query<AssetIdQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -313,6 +334,8 @@ pub async fn list_authority_rules(
         String,
         String,
     )> = if let Some(ref asset_id) = q.asset_id {
+        let scope = load_asset_scope(&state.pool, asset_id).await?;
+        ensure_asset_read(&session, &scope)?;
         sqlx::query_as(
             r#"
                 SELECT r.id, r."assetId", r.version, r."decisionType"::text, r."scopeDescription",
@@ -323,7 +346,23 @@ pub async fn list_authority_rules(
                 ORDER BY r."createdAt" DESC
                 "#,
         )
-        .bind(asset_id)
+        .bind(&scope.id)
+        .fetch_all(&state.pool)
+        .await?
+    } else if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+            r#"
+                SELECT r.id, r."assetId", r.version, r."decisionType"::text, r."scopeDescription",
+                       r.conditions, r."effectiveFrom", r."isActive", a."assetCode", a.name
+                FROM "AuthorityRule" r
+                JOIN "AIAsset" a ON a.id = r."assetId"
+                WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+                ORDER BY r."createdAt" DESC
+                LIMIT 200
+                "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
         .fetch_all(&state.pool)
         .await?
     } else {
@@ -383,6 +422,9 @@ pub async fn create_authority_rule(
         Some(Permission::AuthorityWrite),
     )
     .await?;
+
+    let scope = load_asset_scope(&state.pool, &body.asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
 
     let dt = AuthorityDecisionType::from_str_opt(&body.decision_type)
         .ok_or_else(|| AppError::BadRequest("Invalid decisionType.".to_string()))?;

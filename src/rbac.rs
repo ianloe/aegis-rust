@@ -1,4 +1,10 @@
-use crate::models::RoleCode;
+use sqlx::PgPool;
+
+use crate::{
+    auth::session::SessionUser,
+    error::{AppError, AppResult},
+    models::RoleCode,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Permission {
@@ -85,4 +91,184 @@ pub fn can_access_asset_for_read(
     asset_owner_id == Some(user_id)
         || asset_overseer_id == Some(user_id)
         || user_bu_id.map(|bu| bu == asset_bu_id).unwrap_or(false)
+}
+
+#[derive(Debug, Clone)]
+pub struct AssetScope {
+    pub id: String,
+    pub asset_code: String,
+    pub owner_id: Option<String>,
+    pub overseer_id: Option<String>,
+    pub business_unit_id: String,
+    pub runtime_gate_status: String,
+}
+
+pub async fn load_asset_scope(pool: &PgPool, asset_id_or_code: &str) -> AppResult<AssetScope> {
+    let row: Option<(
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        String,
+    )> = sqlx::query_as(
+        r#"
+        SELECT id, "assetCode", "ownerId", "overseerId", "businessUnitId", "runtimeGateStatus"::text
+        FROM "AIAsset"
+        WHERE id = $1 OR "assetCode" = $1
+        "#,
+    )
+    .bind(asset_id_or_code)
+    .fetch_optional(pool)
+    .await?;
+
+    let Some((id, asset_code, owner_id, overseer_id, business_unit_id, runtime_gate_status)) = row
+    else {
+        return Err(AppError::NotFound("AI asset not found.".to_string()));
+    };
+
+    Ok(AssetScope {
+        id,
+        asset_code,
+        owner_id,
+        overseer_id,
+        business_unit_id,
+        runtime_gate_status,
+    })
+}
+
+/// Returns 404 (not 403) when the caller cannot read the asset, so existence is not leaked.
+pub fn ensure_asset_read(session: &SessionUser, scope: &AssetScope) -> AppResult<()> {
+    if can_access_asset_for_read(
+        &session.id,
+        session.role,
+        session.business_unit_id.as_deref(),
+        scope.owner_id.as_deref(),
+        scope.overseer_id.as_deref(),
+        &scope.business_unit_id,
+    ) {
+        Ok(())
+    } else {
+        Err(AppError::NotFound("AI asset not found.".to_string()))
+    }
+}
+
+pub fn ensure_asset_write(session: &SessionUser, scope: &AssetScope) -> AppResult<()> {
+    if can_access_asset_for_write(
+        &session.id,
+        session.role,
+        session.business_unit_id.as_deref(),
+        scope.owner_id.as_deref(),
+        scope.overseer_id.as_deref(),
+        &scope.business_unit_id,
+    ) {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden(
+            "Insufficient permissions for this asset.".to_string(),
+        ))
+    }
+}
+
+/// Validates an evidence target `(entity_type, entity_id)` against a fixed allowlist of
+/// entity types, verifies that the target record exists, and returns its parent `assetId`
+/// (if asset-scoped).
+pub async fn resolve_evidence_asset_id(
+    pool: &PgPool,
+    entity_type: &str,
+    entity_id: &str,
+) -> AppResult<Option<String>> {
+    let normalized = entity_type.trim().to_uppercase();
+    match normalized.as_str() {
+        "AI_ASSET" => {
+            let scope = load_asset_scope(pool, entity_id).await?;
+            Ok(Some(scope.id))
+        }
+        "RISK" => {
+            let row: Option<(String,)> =
+                sqlx::query_as(r#"SELECT "assetId" FROM "Risk" WHERE id = $1"#)
+                    .bind(entity_id)
+                    .fetch_optional(pool)
+                    .await?;
+            let (aid,) =
+                row.ok_or_else(|| AppError::BadRequest("Target risk not found.".to_string()))?;
+            Ok(Some(aid))
+        }
+        "INCIDENT" => {
+            let row: Option<(String,)> =
+                sqlx::query_as(r#"SELECT "assetId" FROM "Incident" WHERE id = $1"#)
+                    .bind(entity_id)
+                    .fetch_optional(pool)
+                    .await?;
+            let (aid,) =
+                row.ok_or_else(|| AppError::BadRequest("Target incident not found.".to_string()))?;
+            Ok(Some(aid))
+        }
+        "AAEF_APPRAISAL" => {
+            let row: Option<(String,)> =
+                sqlx::query_as(r#"SELECT "assetId" FROM "AaefAppraisal" WHERE id = $1"#)
+                    .bind(entity_id)
+                    .fetch_optional(pool)
+                    .await?;
+            let (aid,) =
+                row.ok_or_else(|| AppError::BadRequest("Target appraisal not found.".to_string()))?;
+            Ok(Some(aid))
+        }
+        "FRAME_ASSESSMENT" => {
+            let row: Option<(String,)> =
+                sqlx::query_as(r#"SELECT "assetId" FROM "FrameAssessment" WHERE id = $1"#)
+                    .bind(entity_id)
+                    .fetch_optional(pool)
+                    .await?;
+            let (aid,) = row.ok_or_else(|| {
+                AppError::BadRequest("Target FRAME assessment not found.".to_string())
+            })?;
+            Ok(Some(aid))
+        }
+        "BOUNDARY_BREACH" => {
+            let row: Option<(String,)> =
+                sqlx::query_as(r#"SELECT "assetId" FROM "BoundaryBreach" WHERE id = $1"#)
+                    .bind(entity_id)
+                    .fetch_optional(pool)
+                    .await?;
+            let (aid,) = row.ok_or_else(|| {
+                AppError::BadRequest("Target boundary breach not found.".to_string())
+            })?;
+            Ok(Some(aid))
+        }
+        "STAGE_GATE" => {
+            let row: Option<(String,)> =
+                sqlx::query_as(r#"SELECT "assetId" FROM "StageGateRequest" WHERE id = $1"#)
+                    .bind(entity_id)
+                    .fetch_optional(pool)
+                    .await?;
+            let (aid,) = row.ok_or_else(|| {
+                AppError::BadRequest("Target stage-gate request not found.".to_string())
+            })?;
+            Ok(Some(aid))
+        }
+        "VENDOR_ASSESSMENT" => {
+            let row: Option<(String,)> =
+                sqlx::query_as(r#"SELECT "assetId" FROM "VendorAssessment" WHERE id = $1"#)
+                    .bind(entity_id)
+                    .fetch_optional(pool)
+                    .await?;
+            let (aid,) = row.ok_or_else(|| {
+                AppError::BadRequest("Target vendor assessment not found.".to_string())
+            })?;
+            Ok(Some(aid))
+        }
+        "CONTROL" => {
+            let row: Option<(String,)> =
+                sqlx::query_as(r#"SELECT id FROM "Control" WHERE id = $1"#)
+                    .bind(entity_id)
+                    .fetch_optional(pool)
+                    .await?;
+            row.ok_or_else(|| AppError::BadRequest("Target control not found.".to_string()))?;
+            Ok(None)
+        }
+        _ => Err(AppError::BadRequest(
+            "Invalid entityType for evidence.".to_string(),
+        )),
+    }
 }

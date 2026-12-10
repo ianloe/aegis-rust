@@ -12,16 +12,16 @@ use std::collections::HashMap;
 
 use crate::{
     auth::session::{SESSION_COOKIE_NAME, require_api_session},
-    error::AppResult,
+    error::{AppError, AppResult},
     governance::roi_engine::{
         BenefitEntryInput, CostEntryInput, FinancialConfig, LinkedRiskExposureInput,
         calculate_generic_roi,
     },
-    models::{BenefitCategory, CostCategory, Currency, ValueConfidence},
+    models::{BenefitCategory, CostCategory, Currency, RoleCode, ValueConfidence},
     pdf::board_pack_pdf::{
         BoardPackData, BoardPackIncidentItem, BoardPackRiskItem, generate_board_pack_pdf_bytes,
     },
-    rbac::Permission,
+    rbac::{Permission, ensure_asset_read, ensure_asset_write, load_asset_scope},
     state::AppState,
 };
 
@@ -38,7 +38,7 @@ pub async fn get_roi(
     Query(q): Query<RoiQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -52,14 +52,31 @@ pub async fn get_roi(
         .and_then(Currency::from_str_opt)
         .unwrap_or(Currency::Sgd);
 
+    let scoped_asset_id = if let Some(ref aid) = q.asset_id {
+        let scope = load_asset_scope(&state.pool, aid).await?;
+        ensure_asset_read(&session, &scope)?;
+        Some(scope.id)
+    } else {
+        None
+    };
+
     let cost_rows: Vec<(String, String, String, String, f64, String, String)> = if let Some(
         ref aid,
-    ) = q.asset_id
+    ) =
+        scoped_asset_id
     {
         sqlx::query_as(
                 r#"SELECT id, "assetId", category::text, description, amount, currency::text, quarter FROM "CostItem" WHERE "assetId" = $1 ORDER BY quarter ASC"#,
             )
             .bind(aid)
+            .fetch_all(&state.pool)
+            .await?
+    } else if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+                r#"SELECT c.id, c."assetId", c.category::text, c.description, c.amount, c.currency::text, c.quarter FROM "CostItem" c JOIN "AIAsset" a ON a.id = c."assetId" WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2)) ORDER BY c.quarter ASC"#,
+            )
+            .bind(&session.id)
+            .bind(&session.business_unit_id)
             .fetch_all(&state.pool)
             .await?
     } else {
@@ -80,11 +97,19 @@ pub async fn get_roi(
         String,
         String,
         String,
-    )> = if let Some(ref aid) = q.asset_id {
+    )> = if let Some(ref aid) = scoped_asset_id {
         sqlx::query_as(
                 r#"SELECT id, "assetId", category::text, description, "plannedAmount", "actualAmount", currency::text, quarter, confidence::text FROM "BenefitItem" WHERE "assetId" = $1 ORDER BY quarter ASC"#,
             )
             .bind(aid)
+            .fetch_all(&state.pool)
+            .await?
+    } else if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+                r#"SELECT b.id, b."assetId", b.category::text, b.description, b."plannedAmount", b."actualAmount", b.currency::text, b.quarter, b.confidence::text FROM "BenefitItem" b JOIN "AIAsset" a ON a.id = b."assetId" WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2)) ORDER BY b.quarter ASC"#,
+            )
+            .bind(&session.id)
+            .bind(&session.business_unit_id)
             .fetch_all(&state.pool)
             .await?
     } else {
@@ -95,11 +120,19 @@ pub async fn get_roi(
             .await?
     };
 
-    let risk_rows: Vec<(i32, i32, Option<f64>, String)> = if let Some(ref aid) = q.asset_id {
+    let risk_rows: Vec<(i32, i32, Option<f64>, String)> = if let Some(ref aid) = scoped_asset_id {
         sqlx::query_as(
             r#"SELECT "residualLikelihood", "residualImpact", "financialExposure", status::text FROM "Risk" WHERE "assetId" = $1"#,
         )
         .bind(aid)
+        .fetch_all(&state.pool)
+        .await?
+    } else if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+            r#"SELECT r."residualLikelihood", r."residualImpact", r."financialExposure", r.status::text FROM "Risk" r JOIN "AIAsset" a ON a.id = r."assetId" WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
         .fetch_all(&state.pool)
         .await?
     } else {
@@ -184,13 +217,16 @@ pub async fn create_roi_item(
     Json(body): Json<CreateRoiItemBody>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
         Some(Permission::RoiWrite),
     )
     .await?;
+
+    let scope = load_asset_scope(&state.pool, &body.asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
 
     let cur = body
         .currency
@@ -209,7 +245,7 @@ pub async fn create_roi_item(
             "#,
         )
         .bind(&id)
-        .bind(&body.asset_id)
+        .bind(&scope.id)
         .bind(cat.as_str())
         .bind(body.description.trim())
         .bind(body.amount.unwrap_or(0.0))
@@ -233,7 +269,7 @@ pub async fn create_roi_item(
             "#,
         )
         .bind(&id)
-        .bind(&body.asset_id)
+        .bind(&scope.id)
         .bind(cat.as_str())
         .bind(body.description.trim())
         .bind(body.planned_amount.unwrap_or(0.0))
@@ -261,7 +297,7 @@ pub async fn delete_roi_item(
     Query(q): Query<DeleteRoiQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -270,13 +306,35 @@ pub async fn delete_roi_item(
     .await?;
 
     if q.item_type.as_deref() == Some("COST") {
-        sqlx::query(r#"DELETE FROM "CostItem" WHERE id = $1"#)
+        let existing: Option<(String,)> =
+            sqlx::query_as(r#"SELECT "assetId" FROM "CostItem" WHERE id = $1"#)
+                .bind(&q.id)
+                .fetch_optional(&state.pool)
+                .await?;
+        let Some((asset_id,)) = existing else {
+            return Err(AppError::NotFound("Cost item not found.".to_string()));
+        };
+        let scope = load_asset_scope(&state.pool, &asset_id).await?;
+        ensure_asset_write(&session, &scope)?;
+        sqlx::query(r#"DELETE FROM "CostItem" WHERE id = $1 AND "assetId" = $2"#)
             .bind(&q.id)
+            .bind(&scope.id)
             .execute(&state.pool)
             .await?;
     } else {
-        sqlx::query(r#"DELETE FROM "BenefitItem" WHERE id = $1"#)
+        let existing: Option<(String,)> =
+            sqlx::query_as(r#"SELECT "assetId" FROM "BenefitItem" WHERE id = $1"#)
+                .bind(&q.id)
+                .fetch_optional(&state.pool)
+                .await?;
+        let Some((asset_id,)) = existing else {
+            return Err(AppError::NotFound("Benefit item not found.".to_string()));
+        };
+        let scope = load_asset_scope(&state.pool, &asset_id).await?;
+        ensure_asset_write(&session, &scope)?;
+        sqlx::query(r#"DELETE FROM "BenefitItem" WHERE id = $1 AND "assetId" = $2"#)
             .bind(&q.id)
+            .bind(&scope.id)
             .execute(&state.pool)
             .await?;
     }
@@ -289,7 +347,7 @@ pub async fn export_board_pack_pdf(
     jar: CookieJar,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -302,11 +360,22 @@ pub async fn export_board_pack_pdf(
         .await?
         .unwrap_or_else(|| ("Meridian Enterprise Group".to_string(),));
 
-    let assets: Vec<(String, String, bool)> = sqlx::query_as(
-        r#"SELECT "lifecycleStage"::text, "autonomyLevel"::text, "isAgent" FROM "AIAsset""#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    let is_owner = session.role == RoleCode::AssetOwner;
+    let assets: Vec<(String, String, bool)> = if is_owner {
+        sqlx::query_as(
+            r#"SELECT "lifecycleStage"::text, "autonomyLevel"::text, "isAgent" FROM "AIAsset" WHERE ("ownerId" = $1 OR "overseerId" = $1 OR ($2::text IS NOT NULL AND "businessUnitId" = $2))"#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"SELECT "lifecycleStage"::text, "autonomyLevel"::text, "isAgent" FROM "AIAsset""#,
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let mut lifecycle_counts: HashMap<String, usize> = HashMap::new();
     let mut autonomy_counts: HashMap<String, usize> = HashMap::new();
@@ -319,46 +388,108 @@ pub async fn export_board_pack_pdf(
         }
     }
 
-    let avg_frame: (Option<f64>,) =
+    let avg_frame: (Option<f64>,) = if is_owner {
+        sqlx::query_as(
+            r#"SELECT AVG(f."overallScore") FROM "FrameAssessment" f JOIN "AIAsset" a ON a.id = f."assetId" WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_one(&state.pool)
+        .await?
+    } else {
         sqlx::query_as(r#"SELECT AVG("overallScore") FROM "FrameAssessment""#)
             .fetch_one(&state.pool)
-            .await?;
+            .await?
+    };
 
-    let aaef_rows: Vec<(String,)> = sqlx::query_as(
-        r#"
-        SELECT p.code::text
-        FROM "AaefAppraisal" ap
-        JOIN "PerformanceProfile" p ON p.id = COALESCE(ap."overrideProfileId", ap."assignedProfileId")
-        WHERE ap.status::text = 'COMPLETED'
-        "#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    let aaef_rows: Vec<(String,)> = if is_owner {
+        sqlx::query_as(
+            r#"
+            SELECT p.code::text
+            FROM "AaefAppraisal" ap
+            JOIN "AIAsset" a ON a.id = ap."assetId"
+            JOIN "PerformanceProfile" p ON p.id = COALESCE(ap."overrideProfileId", ap."assignedProfileId")
+            WHERE ap.status::text = 'COMPLETED'
+              AND (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+            "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT p.code::text
+            FROM "AaefAppraisal" ap
+            JOIN "PerformanceProfile" p ON p.id = COALESCE(ap."overrideProfileId", ap."assignedProfileId")
+            WHERE ap.status::text = 'COMPLETED'
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
     let mut aaef_distribution: HashMap<String, usize> = HashMap::new();
     for (code,) in aaef_rows {
         *aaef_distribution.entry(code).or_insert(0) += 1;
     }
 
-    let cost_rows: Vec<(f64, String, String)> =
+    let cost_rows: Vec<(f64, String, String)> = if is_owner {
+        sqlx::query_as(
+            r#"SELECT c.amount, c.currency::text, c.quarter FROM "CostItem" c JOIN "AIAsset" a ON a.id = c."assetId" WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
         sqlx::query_as(r#"SELECT amount, currency::text, quarter FROM "CostItem""#)
             .fetch_all(&state.pool)
-            .await?;
-    let benefit_rows: Vec<(f64, f64, String, String, String)> = sqlx::query_as(
-        r#"SELECT "plannedAmount", "actualAmount", currency::text, quarter, confidence::text FROM "BenefitItem""#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
-    let risk_rows: Vec<(String, String, String, i32, i32, Option<f64>, String)> = sqlx::query_as(
-        r#"
-        SELECT r."riskCode", r.title, a."assetCode", r."residualLikelihood", r."residualImpact", r."financialExposure", r.status::text
-        FROM "Risk" r
-        JOIN "AIAsset" a ON a.id = r."assetId"
-        WHERE r.status::text <> 'CLOSED'
-        ORDER BY (r."residualLikelihood" * r."residualImpact") DESC
-        "#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+            .await?
+    };
+    let benefit_rows: Vec<(f64, f64, String, String, String)> = if is_owner {
+        sqlx::query_as(
+            r#"SELECT b."plannedAmount", b."actualAmount", b.currency::text, b.quarter, b.confidence::text FROM "BenefitItem" b JOIN "AIAsset" a ON a.id = b."assetId" WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"SELECT "plannedAmount", "actualAmount", currency::text, quarter, confidence::text FROM "BenefitItem""#,
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
+    let risk_rows: Vec<(String, String, String, i32, i32, Option<f64>, String)> = if is_owner {
+        sqlx::query_as(
+            r#"
+            SELECT r."riskCode", r.title, a."assetCode", r."residualLikelihood", r."residualImpact", r."financialExposure", r.status::text
+            FROM "Risk" r
+            JOIN "AIAsset" a ON a.id = r."assetId"
+            WHERE r.status::text <> 'CLOSED'
+              AND (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+            ORDER BY (r."residualLikelihood" * r."residualImpact") DESC
+            "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT r."riskCode", r.title, a."assetCode", r."residualLikelihood", r."residualImpact", r."financialExposure", r.status::text
+            FROM "Risk" r
+            JOIN "AIAsset" a ON a.id = r."assetId"
+            WHERE r.status::text <> 'CLOSED'
+            ORDER BY (r."residualLikelihood" * r."residualImpact") DESC
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let roi = calculate_generic_roi(
         &cost_rows
@@ -393,11 +524,21 @@ pub async fn export_board_pack_pdf(
         FinancialConfig::default(),
     );
 
-    let overdue_actions: (i64,) = sqlx::query_as(
-        r#"SELECT COUNT(*) FROM "Action" WHERE status::text <> 'DONE' AND "dueDate" < NOW()"#,
-    )
-    .fetch_one(&state.pool)
-    .await?;
+    let overdue_actions: (i64,) = if is_owner {
+        sqlx::query_as(
+            r#"SELECT COUNT(*) FROM "Action" act JOIN "AIAsset" a ON a.id = act."assetId" WHERE act.status::text <> 'DONE' AND act."dueDate" < NOW() AND (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_one(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"SELECT COUNT(*) FROM "Action" WHERE status::text <> 'DONE' AND "dueDate" < NOW()"#,
+        )
+        .fetch_one(&state.pool)
+        .await?
+    };
 
     let top_risks: Vec<BoardPackRiskItem> = risk_rows
         .iter()
@@ -414,17 +555,34 @@ pub async fn export_board_pack_pdf(
         .collect();
     let appetite_breach_count = top_risks.iter().filter(|r| r.breached).count();
 
-    let inc_rows: Vec<(String, String, String, String, chrono::DateTime<Utc>)> = sqlx::query_as(
-        r#"
-        SELECT i."incidentCode", i.title, a."assetCode", i.severity::text, i."occurredAt"
-        FROM "Incident" i
-        JOIN "AIAsset" a ON a.id = i."assetId"
-        ORDER BY i."occurredAt" DESC
-        LIMIT 10
-        "#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    let inc_rows: Vec<(String, String, String, String, chrono::DateTime<Utc>)> = if is_owner {
+        sqlx::query_as(
+            r#"
+            SELECT i."incidentCode", i.title, a."assetCode", i.severity::text, i."occurredAt"
+            FROM "Incident" i
+            JOIN "AIAsset" a ON a.id = i."assetId"
+            WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+            ORDER BY i."occurredAt" DESC
+            LIMIT 10
+            "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT i."incidentCode", i.title, a."assetCode", i.severity::text, i."occurredAt"
+            FROM "Incident" i
+            JOIN "AIAsset" a ON a.id = i."assetId"
+            ORDER BY i."occurredAt" DESC
+            LIMIT 10
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let recent_incidents: Vec<BoardPackIncidentItem> = inc_rows
         .into_iter()

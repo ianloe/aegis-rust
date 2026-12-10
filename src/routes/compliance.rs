@@ -18,8 +18,14 @@ use crate::{
         frame_scoring::evaluate_role_health,
         stage_gates::{StageGateReadinessInput, evaluate_stage_gate_readiness},
     },
-    models::{AutonomyLevel, LifecycleStage, MappingCoverage, StageGateStatus, VendorReviewStatus},
-    rbac::Permission,
+    models::{
+        AutonomyLevel, LifecycleStage, MappingCoverage, RoleCode, StageGateStatus,
+        VendorReviewStatus,
+    },
+    rbac::{
+        Permission, ensure_asset_read, ensure_asset_write, load_asset_scope,
+        resolve_evidence_asset_id,
+    },
     state::AppState,
 };
 
@@ -156,7 +162,7 @@ pub async fn delete_mapping(
 
 pub async fn list_gates(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -179,19 +185,38 @@ pub async fn list_gates(State(state): State<AppState>, jar: CookieJar) -> AppRes
         DateTime<Utc>,
         String,
         String,
-    )> = sqlx::query_as(
-        r#"
-        SELECT g.id, g."assetId", g."currentLifecycleStage"::text, g."targetLifecycleStage"::text,
-               g."currentAutonomyLevel"::text, g."targetAutonomyLevel"::text, g.status::text,
-               g."readinessPassed", g."readinessSnapshotJson", g.justification, g."decisionNotes",
-               g."createdAt", a."assetCode", a.name
-        FROM "StageGateRequest" g
-        JOIN "AIAsset" a ON a.id = g."assetId"
-        ORDER BY g."createdAt" DESC
-        "#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    )> = if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+            r#"
+            SELECT g.id, g."assetId", g."currentLifecycleStage"::text, g."targetLifecycleStage"::text,
+                   g."currentAutonomyLevel"::text, g."targetAutonomyLevel"::text, g.status::text,
+                   g."readinessPassed", g."readinessSnapshotJson", g.justification, g."decisionNotes",
+                   g."createdAt", a."assetCode", a.name
+            FROM "StageGateRequest" g
+            JOIN "AIAsset" a ON a.id = g."assetId"
+            WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+            ORDER BY g."createdAt" DESC
+            "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT g.id, g."assetId", g."currentLifecycleStage"::text, g."targetLifecycleStage"::text,
+                   g."currentAutonomyLevel"::text, g."targetAutonomyLevel"::text, g.status::text,
+                   g."readinessPassed", g."readinessSnapshotJson", g.justification, g."decisionNotes",
+                   g."createdAt", a."assetCode", a.name
+            FROM "StageGateRequest" g
+            JOIN "AIAsset" a ON a.id = g."assetId"
+            ORDER BY g."createdAt" DESC
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let requests: Vec<_> = rows
         .into_iter()
@@ -245,6 +270,9 @@ pub async fn create_gate(
     let target_aut = AutonomyLevel::from_str_opt(&body.target_autonomy_level)
         .ok_or_else(|| AppError::BadRequest("Invalid targetAutonomyLevel.".to_string()))?;
 
+    let scope = load_asset_scope(&state.pool, &body.asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
+
     let asset: Option<(
         String,
         String,
@@ -262,7 +290,7 @@ pub async fn create_gate(
         FROM "AIAsset" WHERE id = $1
         "#,
     )
-    .bind(&body.asset_id)
+    .bind(&scope.id)
     .fetch_optional(&state.pool)
     .await?;
 
@@ -433,6 +461,8 @@ pub async fn patch_gate(
             "Stage-gate request not found.".to_string(),
         ));
     };
+    let scope = load_asset_scope(&state.pool, &asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
 
     let mut tx = state.pool.begin().await?;
     sqlx::query(
@@ -473,7 +503,7 @@ pub async fn patch_gate(
 
 pub async fn list_vendors(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -492,17 +522,34 @@ pub async fn list_vendors(State(state): State<AppState>, jar: CookieJar) -> AppR
         Option<String>,
         String,
         String,
-    )> = sqlx::query_as(
-        r#"
-        SELECT v.id, v."assetId", v."vendorName", v."modelName", v."dataResidency",
-               v."zeroDataRetention", v.status::text, v.notes, a."assetCode", a.name
-        FROM "VendorAssessment" v
-        JOIN "AIAsset" a ON a.id = v."assetId"
-        ORDER BY v."updatedAt" DESC
-        "#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    )> = if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+            r#"
+            SELECT v.id, v."assetId", v."vendorName", v."modelName", v."dataResidency",
+                   v."zeroDataRetention", v.status::text, v.notes, a."assetCode", a.name
+            FROM "VendorAssessment" v
+            JOIN "AIAsset" a ON a.id = v."assetId"
+            WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+            ORDER BY v."updatedAt" DESC
+            "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT v.id, v."assetId", v."vendorName", v."modelName", v."dataResidency",
+                   v."zeroDataRetention", v.status::text, v.notes, a."assetCode", a.name
+            FROM "VendorAssessment" v
+            JOIN "AIAsset" a ON a.id = v."assetId"
+            ORDER BY v."updatedAt" DESC
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let vendors: Vec<_> = rows
         .into_iter()
@@ -553,6 +600,9 @@ pub async fn upsert_vendor(
     )
     .await?;
 
+    let scope = load_asset_scope(&state.pool, &body.asset_id).await?;
+    ensure_asset_write(&session, &scope)?;
+
     let status = body
         .status
         .as_deref()
@@ -580,7 +630,7 @@ pub async fn upsert_vendor(
         "#,
     )
     .bind(&id)
-    .bind(&body.asset_id)
+    .bind(&scope.id)
     .bind(body.vendor_name.trim())
     .bind(&body.model_name)
     .bind(&body.model_card_url)
@@ -599,7 +649,7 @@ pub async fn upsert_vendor(
 
 pub async fn list_evidence(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -607,17 +657,43 @@ pub async fn list_evidence(State(state): State<AppState>, jar: CookieJar) -> App
     )
     .await?;
 
-    let rows: Vec<(String, String, String, Option<String>, Option<String>, Option<i32>, String, String, DateTime<Utc>)> =
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<i32>,
+        String,
+        String,
+        DateTime<Utc>,
+    )> = if session.role == RoleCode::AssetOwner {
         sqlx::query_as(
-            r#"
-            SELECT id, title, type::text, url, "originalFilename", "fileSize", "entityType", "entityId", "createdAt"
-            FROM "Evidence"
-            ORDER BY "createdAt" DESC
-            LIMIT 200
-            "#,
-        )
-        .fetch_all(&state.pool)
-        .await?;
+                r#"
+                SELECT e.id, e.title, e.type::text, e.url, e."originalFilename", e."fileSize", e."entityType", e."entityId", e."createdAt"
+                FROM "Evidence" e
+                JOIN "AIAsset" a ON a.id = e."assetId"
+                WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+                ORDER BY e."createdAt" DESC
+                LIMIT 200
+                "#,
+            )
+            .bind(&session.id)
+            .bind(&session.business_unit_id)
+            .fetch_all(&state.pool)
+            .await?
+    } else {
+        sqlx::query_as(
+                r#"
+                SELECT id, title, type::text, url, "originalFilename", "fileSize", "entityType", "entityId", "createdAt"
+                FROM "Evidence"
+                ORDER BY "createdAt" DESC
+                LIMIT 200
+                "#,
+            )
+            .fetch_all(&state.pool)
+            .await?
+    };
 
     let items: Vec<_> = rows
         .into_iter()
@@ -708,6 +784,18 @@ pub async fn upload_evidence(
             .unwrap_or_else(|| "Evidence Item".to_string());
     }
 
+    let normalized_entity_type = entity_type.trim().to_uppercase();
+    let resolved_asset_id =
+        resolve_evidence_asset_id(&state.pool, &normalized_entity_type, &entity_id).await?;
+    if let Some(ref asset_id) = resolved_asset_id {
+        let scope = load_asset_scope(&state.pool, asset_id).await?;
+        ensure_asset_write(&session, &scope)?;
+    } else if session.role == RoleCode::AssetOwner {
+        return Err(AppError::Forbidden(
+            "Insufficient permissions for portfolio-level evidence.".to_string(),
+        ));
+    }
+
     let id = uuid::Uuid::new_v4().to_string();
     if let Some(bytes) = file_bytes {
         tokio::fs::create_dir_all(&state.config.upload_dir)
@@ -727,8 +815,8 @@ pub async fn upload_evidence(
             r#"
             INSERT INTO "Evidence"
               (id, title, type, "filePath", "originalFilename", "mimeType", "fileSize",
-               "entityType", "entityId", "uploadedById", "createdAt")
-            VALUES ($1, $2, 'FILE', $3, $4, $5, $6, $7, $8, $9, NOW())
+               "entityType", "entityId", "assetId", "uploadedById", "createdAt")
+            VALUES ($1, $2, 'FILE', $3, $4, $5, $6, $7, $8, $9, $10, NOW())
             "#,
         )
         .bind(&id)
@@ -737,8 +825,9 @@ pub async fn upload_evidence(
         .bind(&orig_name)
         .bind(&mime_type)
         .bind(bytes.len() as i32)
-        .bind(&entity_type)
+        .bind(&normalized_entity_type)
         .bind(&entity_id)
+        .bind(&resolved_asset_id)
         .bind(&session.id)
         .execute(&state.pool)
         .await?;
@@ -746,15 +835,16 @@ pub async fn upload_evidence(
         sqlx::query(
             r#"
             INSERT INTO "Evidence"
-              (id, title, type, url, "entityType", "entityId", "uploadedById", "createdAt")
-            VALUES ($1, $2, 'LINK', $3, $4, $5, $6, NOW())
+              (id, title, type, url, "entityType", "entityId", "assetId", "uploadedById", "createdAt")
+            VALUES ($1, $2, 'LINK', $3, $4, $5, $6, $7, NOW())
             "#,
         )
         .bind(&id)
         .bind(title.trim())
         .bind(&link_url)
-        .bind(&entity_type)
+        .bind(&normalized_entity_type)
         .bind(&entity_id)
+        .bind(&resolved_asset_id)
         .bind(&session.id)
         .execute(&state.pool)
         .await?;
@@ -783,13 +873,38 @@ pub async fn delete_evidence(
     Query(q): Query<IdQuery>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
         Some(Permission::EvidenceWrite),
     )
     .await?;
+
+    let existing: Option<(Option<String>, String, String)> = sqlx::query_as(
+        r#"SELECT "assetId", "entityType", "entityId" FROM "Evidence" WHERE id = $1"#,
+    )
+    .bind(&q.id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((stored_asset_id, entity_type, entity_id)) = existing else {
+        return Err(AppError::NotFound("Evidence item not found.".to_string()));
+    };
+    let asset_id = match stored_asset_id {
+        Some(id) => Some(id),
+        None => resolve_evidence_asset_id(&state.pool, &entity_type, &entity_id)
+            .await
+            .ok()
+            .flatten(),
+    };
+    if let Some(ref aid) = asset_id {
+        let scope = load_asset_scope(&state.pool, aid).await?;
+        ensure_asset_write(&session, &scope)?;
+    } else if session.role == RoleCode::AssetOwner {
+        return Err(AppError::Forbidden(
+            "Insufficient permissions for this evidence item.".to_string(),
+        ));
+    }
 
     sqlx::query(r#"DELETE FROM "Evidence" WHERE id = $1"#)
         .bind(&q.id)
@@ -805,7 +920,7 @@ pub async fn download_evidence(
     Path(id): Path<String>,
 ) -> AppResult<Response> {
     let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
@@ -813,16 +928,38 @@ pub async fn download_evidence(
     )
     .await?;
 
-    let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        r#"SELECT "filePath", "originalFilename", "mimeType" FROM "Evidence" WHERE id = $1"#,
+    let row: Option<(
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+        String,
+    )> = sqlx::query_as(
+        r#"SELECT "filePath", "originalFilename", "mimeType", "assetId", "entityType", "entityId" FROM "Evidence" WHERE id = $1"#,
     )
     .bind(&id)
     .fetch_optional(&state.pool)
     .await?;
 
-    let Some((Some(file_path), orig_name, mime_type)) = row else {
+    let Some((Some(file_path), orig_name, mime_type, stored_asset_id, entity_type, entity_id)) =
+        row
+    else {
         return Err(AppError::NotFound("Evidence file not found.".to_string()));
     };
+    let asset_id = match stored_asset_id {
+        Some(aid) => Some(aid),
+        None => resolve_evidence_asset_id(&state.pool, &entity_type, &entity_id)
+            .await
+            .ok()
+            .flatten(),
+    };
+    if let Some(ref aid) = asset_id {
+        let scope = load_asset_scope(&state.pool, aid).await?;
+        ensure_asset_read(&session, &scope)?;
+    } else if session.role == RoleCode::AssetOwner {
+        return Err(AppError::NotFound("Evidence file not found.".to_string()));
+    }
 
     let full_path = std::path::Path::new(&state.config.upload_dir).join(&file_path);
     let data = tokio::fs::read(&full_path)

@@ -21,7 +21,7 @@ use crate::{
         AssetType, AutonomyLevel, Currency, DataSensitivity, LifecycleStage, RoleCode,
         RuntimeGateStatus, SourcingType,
     },
-    rbac::{Permission, can_access_asset_for_read, can_access_asset_for_write},
+    rbac::{Permission, ensure_asset_read, ensure_asset_write, load_asset_scope},
     state::AppState,
 };
 
@@ -79,41 +79,58 @@ pub async fn list_assets(
     )
     .await?;
 
-    let rows: Vec<AssetListRow> = sqlx::query_as(
-        r#"
-        SELECT a.id, a."assetCode" AS asset_code, a.name, a.description, a."assetType"::text AS asset_type,
-               a."businessUnitId" AS business_unit_id, a.country, a."ownerId" AS owner_id,
-               a."overseerId" AS overseer_id, a."escalationPath" AS escalation_path,
-               a."lifecycleStage"::text AS lifecycle_stage, a."autonomyLevel"::text AS autonomy_level,
-               a."dataSensitivity"::text AS data_sensitivity, a.jurisdictions,
-               a."sourcingType"::text AS sourcing_type, a."vendorName" AS vendor_name, a."isAgent" AS is_agent,
-               a."runtimeGateStatus"::text AS runtime_gate_status, a."runtimeGateReason" AS runtime_gate_reason,
-               a."quarterlyBudgetAmount" AS quarterly_budget_amount,
-               a."quarterlyBudgetCurrency"::text AS quarterly_budget_currency, a."createdAt" AS created_at,
-               bu.code AS bu_code, bu.name AS bu_name, owner.name AS owner_name, overseer.name AS overseer_name
-        FROM "AIAsset" a
-        JOIN "BusinessUnit" bu ON bu.id = a."businessUnitId"
-        LEFT JOIN "User" owner ON owner.id = a."ownerId"
-        LEFT JOIN "User" overseer ON overseer.id = a."overseerId"
-        ORDER BY a."assetCode" ASC
-        "#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    let rows: Vec<AssetListRow> = if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+            r#"
+            SELECT a.id, a."assetCode" AS asset_code, a.name, a.description, a."assetType"::text AS asset_type,
+                   a."businessUnitId" AS business_unit_id, a.country, a."ownerId" AS owner_id,
+                   a."overseerId" AS overseer_id, a."escalationPath" AS escalation_path,
+                   a."lifecycleStage"::text AS lifecycle_stage, a."autonomyLevel"::text AS autonomy_level,
+                   a."dataSensitivity"::text AS data_sensitivity, a.jurisdictions,
+                   a."sourcingType"::text AS sourcing_type, a."vendorName" AS vendor_name, a."isAgent" AS is_agent,
+                   a."runtimeGateStatus"::text AS runtime_gate_status, a."runtimeGateReason" AS runtime_gate_reason,
+                   a."quarterlyBudgetAmount" AS quarterly_budget_amount,
+                   a."quarterlyBudgetCurrency"::text AS quarterly_budget_currency, a."createdAt" AS created_at,
+                   bu.code AS bu_code, bu.name AS bu_name, owner.name AS owner_name, overseer.name AS overseer_name
+            FROM "AIAsset" a
+            JOIN "BusinessUnit" bu ON bu.id = a."businessUnitId"
+            LEFT JOIN "User" owner ON owner.id = a."ownerId"
+            LEFT JOIN "User" overseer ON overseer.id = a."overseerId"
+            WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+            ORDER BY a."assetCode" ASC
+            "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT a.id, a."assetCode" AS asset_code, a.name, a.description, a."assetType"::text AS asset_type,
+                   a."businessUnitId" AS business_unit_id, a.country, a."ownerId" AS owner_id,
+                   a."overseerId" AS overseer_id, a."escalationPath" AS escalation_path,
+                   a."lifecycleStage"::text AS lifecycle_stage, a."autonomyLevel"::text AS autonomy_level,
+                   a."dataSensitivity"::text AS data_sensitivity, a.jurisdictions,
+                   a."sourcingType"::text AS sourcing_type, a."vendorName" AS vendor_name, a."isAgent" AS is_agent,
+                   a."runtimeGateStatus"::text AS runtime_gate_status, a."runtimeGateReason" AS runtime_gate_reason,
+                   a."quarterlyBudgetAmount" AS quarterly_budget_amount,
+                   a."quarterlyBudgetCurrency"::text AS quarterly_budget_currency, a."createdAt" AS created_at,
+                   bu.code AS bu_code, bu.name AS bu_name, owner.name AS owner_name, overseer.name AS overseer_name
+            FROM "AIAsset" a
+            JOIN "BusinessUnit" bu ON bu.id = a."businessUnitId"
+            LEFT JOIN "User" owner ON owner.id = a."ownerId"
+            LEFT JOIN "User" overseer ON overseer.id = a."overseerId"
+            ORDER BY a."assetCode" ASC
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let filtered: Vec<_> = rows
         .into_iter()
         .filter(|r| {
-            if !can_access_asset_for_read(
-                &session.id,
-                session.role,
-                session.business_unit_id.as_deref(),
-                r.owner_id.as_deref(),
-                r.overseer_id.as_deref(),
-                &r.business_unit_id,
-            ) {
-                return false;
-            }
             if let Some(ref bu) = q.business_unit_id
                 && !bu.is_empty()
                 && &r.business_unit_id != bu
@@ -393,7 +410,10 @@ pub async fn get_asset(
     )
     .await?;
 
-    let row: Option<AssetDetailRow> = sqlx::query_as(
+    let scope = load_asset_scope(&state.pool, &id).await?;
+    ensure_asset_read(&session, &scope)?;
+
+    let r: AssetDetailRow = sqlx::query_as(
         r#"
         SELECT id, "assetCode" AS asset_code, name, description, "assetType"::text AS asset_type,
                "businessUnitId" AS business_unit_id, country, "ownerId" AS owner_id,
@@ -405,29 +425,12 @@ pub async fn get_asset(
                "quarterlyBudgetAmount" AS quarterly_budget_amount,
                "quarterlyBudgetCurrency"::text AS quarterly_budget_currency
         FROM "AIAsset"
-        WHERE id = $1 OR "assetCode" = $1
+        WHERE id = $1
         "#,
     )
-    .bind(&id)
-    .fetch_optional(&state.pool)
+    .bind(&scope.id)
+    .fetch_one(&state.pool)
     .await?;
-
-    let Some(r) = row else {
-        return Err(AppError::NotFound("AI asset not found.".to_string()));
-    };
-
-    if !can_access_asset_for_read(
-        &session.id,
-        session.role,
-        session.business_unit_id.as_deref(),
-        r.owner_id.as_deref(),
-        r.overseer_id.as_deref(),
-        &r.business_unit_id,
-    ) {
-        return Err(AppError::Forbidden(
-            "Access denied for this asset.".to_string(),
-        ));
-    }
 
     Ok(Json(json!({
         "asset": {
@@ -485,29 +488,9 @@ pub async fn update_asset(
     )
     .await?;
 
-    let existing: Option<(String, Option<String>, Option<String>, String)> = sqlx::query_as(
-        r#"SELECT id, "ownerId", "overseerId", "businessUnitId" FROM "AIAsset" WHERE id = $1"#,
-    )
-    .bind(&id)
-    .fetch_optional(&state.pool)
-    .await?;
-
-    let Some((asset_id, owner_id, overseer_id, bu_id)) = existing else {
-        return Err(AppError::NotFound("AI asset not found.".to_string()));
-    };
-
-    if !can_access_asset_for_write(
-        &session.id,
-        session.role,
-        session.business_unit_id.as_deref(),
-        owner_id.as_deref(),
-        overseer_id.as_deref(),
-        &bu_id,
-    ) {
-        return Err(AppError::Forbidden(
-            "Insufficient permissions for this asset.".to_string(),
-        ));
-    }
+    let scope = load_asset_scope(&state.pool, &id).await?;
+    ensure_asset_write(&session, &scope)?;
+    let asset_id = scope.id;
 
     if let Some(name) = body.name {
         sqlx::query(r#"UPDATE "AIAsset" SET name = $1, "updatedAt" = NOW() WHERE id = $2"#)
@@ -636,7 +619,7 @@ pub async fn get_asset_gate(
         return Err(AppError::NotFound("AI asset not found.".to_string()));
     };
 
-    let _auth = authenticate_telemetry_or_session(
+    let auth = authenticate_telemetry_or_session(
         &state.pool,
         &state.config,
         &headers,
@@ -645,6 +628,21 @@ pub async fn get_asset_gate(
         Some(&asset_code),
     )
     .await?;
+
+    if let Some(role) = auth.session_role
+        && role == RoleCode::AssetOwner
+    {
+        let scope = load_asset_scope(&state.pool, &asset_id).await?;
+        let sess_view = crate::auth::session::SessionUser {
+            id: auth.actor_id,
+            email: auth.actor_email,
+            name: String::new(),
+            role,
+            business_unit_id: auth.session_business_unit_id,
+            session_version: 1,
+        };
+        ensure_asset_read(&sess_view, &scope)?;
+    }
 
     Ok(Json(json!({
         "assetId": asset_id,
@@ -679,8 +677,28 @@ pub async fn patch_asset_gate(
     )
     .await?;
 
+    let scope = load_asset_scope(&state.pool, &id).await?;
+    ensure_asset_write(&session, &scope)?;
+
     let next_gate = RuntimeGateStatus::from_str_opt(&body.runtime_gate_status)
         .ok_or_else(|| AppError::BadRequest("Invalid runtimeGateStatus.".to_string()))?;
+
+    let prev_gate = RuntimeGateStatus::from_str_opt(&scope.runtime_gate_status)
+        .unwrap_or(RuntimeGateStatus::Allow);
+
+    let is_relaxing = matches!(
+        (prev_gate, next_gate),
+        (
+            RuntimeGateStatus::Suspended,
+            RuntimeGateStatus::Allow | RuntimeGateStatus::Restricted
+        ) | (RuntimeGateStatus::Restricted, RuntimeGateStatus::Allow)
+    );
+
+    if is_relaxing && !matches!(session.role, RoleCode::Admin | RoleCode::GovernanceOffice) {
+        return Err(AppError::Forbidden(
+            "Only Administrators or Governance Office may relax a restricted or suspended runtime gate.".to_string(),
+        ));
+    }
 
     sqlx::query(
         r#"
@@ -688,12 +706,12 @@ pub async fn patch_asset_gate(
         SET "runtimeGateStatus" = $1::"RuntimeGateStatus",
             "runtimeGateReason" = $2,
             "updatedAt" = NOW()
-        WHERE id = $3 OR "assetCode" = $3
+        WHERE id = $3
         "#,
     )
     .bind(next_gate.as_str())
     .bind(&body.runtime_gate_reason)
-    .bind(&id)
+    .bind(&scope.id)
     .execute(&state.pool)
     .await?;
 
@@ -704,9 +722,11 @@ pub async fn patch_asset_gate(
             actor_email: session.email,
             action: "RUNTIME_GATE_UPDATED".to_string(),
             entity_type: "AI_ASSET".to_string(),
-            entity_id: id.clone(),
-            before_state: None,
-            after_state: Some(json!({ "runtimeGateStatus": next_gate.as_str(), "reason": body.runtime_gate_reason })),
+            entity_id: scope.id,
+            before_state: Some(json!({ "runtimeGateStatus": prev_gate.as_str() })),
+            after_state: Some(
+                json!({ "runtimeGateStatus": next_gate.as_str(), "reason": body.runtime_gate_reason }),
+            ),
         },
     )
     .await;
@@ -737,34 +757,39 @@ pub async fn export_assets_csv(
         String,
         String,
         bool,
-        Option<String>,
-        Option<String>,
-        String,
-    )> = sqlx::query_as(
-        r#"
-        SELECT a."assetCode", a.name, a."assetType"::text, bu.code, a.country,
-               a."lifecycleStage"::text, a."autonomyLevel"::text, a."dataSensitivity"::text,
-               a."isAgent", a."ownerId", a."overseerId", a."businessUnitId"
-        FROM "AIAsset" a
-        JOIN "BusinessUnit" bu ON bu.id = a."businessUnitId"
-        ORDER BY a."assetCode" ASC
-        "#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    )> = if session.role == RoleCode::AssetOwner {
+        sqlx::query_as(
+            r#"
+            SELECT a."assetCode", a.name, a."assetType"::text, bu.code, a.country,
+                   a."lifecycleStage"::text, a."autonomyLevel"::text, a."dataSensitivity"::text,
+                   a."isAgent"
+            FROM "AIAsset" a
+            JOIN "BusinessUnit" bu ON bu.id = a."businessUnitId"
+            WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+            ORDER BY a."assetCode" ASC
+            "#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT a."assetCode", a.name, a."assetType"::text, bu.code, a.country,
+                   a."lifecycleStage"::text, a."autonomyLevel"::text, a."dataSensitivity"::text,
+                   a."isAgent"
+            FROM "AIAsset" a
+            JOIN "BusinessUnit" bu ON bu.id = a."businessUnitId"
+            ORDER BY a."assetCode" ASC
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let csv_rows: Vec<Vec<String>> = rows
         .into_iter()
-        .filter(|r| {
-            can_access_asset_for_read(
-                &session.id,
-                session.role,
-                session.business_unit_id.as_deref(),
-                r.9.as_deref(),
-                r.10.as_deref(),
-                &r.11,
-            )
-        })
         .map(|r| {
             vec![
                 r.0,
