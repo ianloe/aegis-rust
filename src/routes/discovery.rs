@@ -1,0 +1,190 @@
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
+use axum_extra::extract::CookieJar;
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    auth::{
+        session::{SESSION_COOKIE_NAME, require_api_session},
+        telemetry_key::authenticate_telemetry_or_session,
+    },
+    error::{AppError, AppResult},
+    governance::{
+        alerts::{DispatchAlertInput, dispatch_alert},
+        shadow_ai::normalize_discovery_payload,
+    },
+    models::DiscoveryStatus,
+    rbac::Permission,
+    state::AppState,
+};
+
+pub async fn list_discoveries(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        i32,
+        f64,
+        i32,
+        String,
+        Option<String>,
+        DateTime<Utc>,
+        DateTime<Utc>,
+    )> = sqlx::query_as(
+        r#"
+        SELECT id, domain, "providerName", category, source::text, "businessUnit",
+               "requestCount", "bytesUploaded", "uniqueUsers", status::text, notes,
+               "firstSeenAt", "lastSeenAt"
+        FROM "ShadowAiCandidate"
+        ORDER BY "lastSeenAt" DESC
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let candidates: Vec<_> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.0,
+                "domain": r.1,
+                "providerName": r.2,
+                "category": r.3,
+                "source": r.4,
+                "businessUnit": r.5,
+                "requestCount": r.6,
+                "bytesUploaded": r.7,
+                "uniqueUsers": r.8,
+                "status": r.9,
+                "notes": r.10,
+                "firstSeenAt": r.11,
+                "lastSeenAt": r.12,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "candidates": candidates })).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchDiscoveryBody {
+    pub id: String,
+    pub status: String,
+    pub notes: Option<String>,
+}
+
+pub async fn patch_discovery(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<PatchDiscoveryBody>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+
+    let status = DiscoveryStatus::from_str_opt(&body.status)
+        .ok_or_else(|| AppError::BadRequest("Invalid discovery status.".to_string()))?;
+
+    sqlx::query(
+        r#"
+        UPDATE "ShadowAiCandidate"
+        SET status = $1::"DiscoveryStatus", notes = COALESCE($2, notes), "updatedAt" = NOW()
+        WHERE id = $3
+        "#,
+    )
+    .bind(status.as_str())
+    .bind(&body.notes)
+    .bind(&body.id)
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(json!({ "ok": true })).into_response())
+}
+
+pub async fn ingest_discovery(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Json(raw_body): Json<Value>,
+) -> AppResult<Response> {
+    let session_token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _auth = authenticate_telemetry_or_session(
+        &state.pool,
+        &state.config,
+        &headers,
+        session_token,
+        Permission::AdminConfig,
+        None,
+    )
+    .await?;
+
+    let events = normalize_discovery_payload(&raw_body);
+    if events.is_empty() {
+        return Err(AppError::BadRequest(
+            "No valid Shadow AI discovery events found.".to_string(),
+        ));
+    }
+
+    let mut ingested = 0usize;
+    for ev in events {
+        sqlx::query(
+            r#"
+            INSERT INTO "ShadowAiCandidate"
+              (id, domain, "providerName", category, source, "businessUnit",
+               "requestCount", "bytesUploaded", "uniqueUsers", status, "firstSeenAt", "lastSeenAt", "createdAt", "updatedAt")
+            VALUES ($1, $2, $3, $4, $5::"DiscoverySource", $6, $7, $8, $9, 'DETECTED', NOW(), NOW(), NOW(), NOW())
+            ON CONFLICT (domain, "businessUnit", source) DO UPDATE SET
+              "requestCount" = "ShadowAiCandidate"."requestCount" + EXCLUDED."requestCount",
+              "bytesUploaded" = "ShadowAiCandidate"."bytesUploaded" + EXCLUDED."bytesUploaded",
+              "uniqueUsers" = GREATEST("ShadowAiCandidate"."uniqueUsers", EXCLUDED."uniqueUsers"),
+              "lastSeenAt" = NOW(),
+              "updatedAt" = NOW()
+            "#,
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(&ev.domain)
+        .bind(&ev.provider_name)
+        .bind(&ev.category)
+        .bind(ev.source.as_str())
+        .bind(&ev.business_unit)
+        .bind(ev.request_count)
+        .bind(ev.bytes_uploaded)
+        .bind(ev.unique_users)
+        .execute(&state.pool)
+        .await?;
+
+        if ev.is_known_ai {
+            let _ = dispatch_alert(
+                &state.pool,
+                &state.config,
+                DispatchAlertInput {
+                    event_type: "SHADOW_AI_DETECTED".to_string(),
+                    title: format!("Shadow AI Detected: {}", ev.provider_name),
+                    message: format!(
+                        "{} ({}) detected via {} in {} ({} requests, {} users).",
+                        ev.provider_name, ev.domain, ev.source, ev.business_unit, ev.request_count, ev.unique_users
+                    ),
+                    severity: "WARNING".to_string(),
+                    entity_type: Some("SHADOW_AI".to_string()),
+                    entity_id: Some(ev.domain),
+                },
+            )
+            .await;
+        }
+        ingested += 1;
+    }
+
+    Ok((StatusCode::CREATED, Json(json!({ "ok": true, "ingested": ingested }))).into_response())
+}

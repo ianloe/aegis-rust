@@ -1,0 +1,497 @@
+use axum::{
+    Json,
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use axum_extra::extract::CookieJar;
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    ai::provider_client::{
+        AI_PROVIDER_CONFIG_KEY, AiProviderConfig, generate_ai_completion, get_stored_ai_config,
+        mask_ai_config,
+    },
+    audit::{AuditInput, verify_audit_log_chain, write_audit_log},
+    auth::{
+        password::hash_password,
+        session::{SESSION_COOKIE_NAME, require_api_session},
+    },
+    error::{AppError, AppResult},
+    governance::alerts::run_governance_digest_alerts,
+    models::{AlertChannel, RoleCode},
+    rbac::Permission,
+    security::secret_crypto::encrypt_secret,
+    state::AppState,
+};
+
+pub async fn get_admin_config(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+
+    let configs: Vec<(String, Value, String)> = sqlx::query_as(
+        r#"SELECT key, "valueJson", description FROM "GovernanceConfig" ORDER BY key ASC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let criteria: Vec<(String, String, String, String, Value, bool)> = sqlx::query_as(
+        r#"SELECT id, dimension::text, code, title, "rubricJson", "isPlaceholder" FROM "FrameCriterion" ORDER BY "sortOrder" ASC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let profiles: Vec<(String, String, String, String, Value, bool)> = sqlx::query_as(
+        r#"SELECT id, code::text, name, "governanceConsequence", "ruleConfigJson", "isPlaceholder" FROM "PerformanceProfile" ORDER BY "sortOrder" ASC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(json!({
+        "configs": configs.into_iter().map(|c| json!({ "key": c.0, "valueJson": c.1, "description": c.2 })).collect::<Vec<_>>(),
+        "criteria": criteria.into_iter().map(|c| json!({ "id": c.0, "dimension": c.1, "code": c.2, "title": c.3, "rubricJson": c.4, "isPlaceholder": c.5 })).collect::<Vec<_>>(),
+        "profiles": profiles.into_iter().map(|p| json!({ "id": p.0, "code": p.1, "name": p.2, "governanceConsequence": p.3, "ruleConfigJson": p.4, "isPlaceholder": p.5 })).collect::<Vec<_>>(),
+    }))
+    .into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchConfigBody {
+    pub key: String,
+    pub value_json: Value,
+}
+
+pub async fn patch_admin_config(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<PatchConfigBody>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+
+    sqlx::query(
+        r#"UPDATE "GovernanceConfig" SET "valueJson" = $1, "updatedById" = $2, "updatedAt" = NOW() WHERE key = $3"#,
+    )
+    .bind(&body.value_json)
+    .bind(&session.id)
+    .bind(&body.key)
+    .execute(&state.pool)
+    .await?;
+
+    let _ = write_audit_log(
+        &state.pool,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "CONFIG_UPDATED".to_string(),
+            entity_type: "GOVERNANCE_CONFIG".to_string(),
+            entity_id: body.key,
+            before_state: None,
+            after_state: Some(body.value_json),
+        },
+    )
+    .await;
+
+    Ok(Json(json!({ "ok": true })).into_response())
+}
+
+pub async fn list_users(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+
+    let rows: Vec<(String, String, String, bool, String, Option<String>, DateTime<Utc>)> =
+        sqlx::query_as(
+            r#"
+            SELECT u.id, u.email, u.name, u."isActive", r.code::text, u."businessUnitId", u."createdAt"
+            FROM "User" u
+            JOIN "Role" r ON r.id = u."roleId"
+            ORDER BY u.email ASC
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?;
+
+    let users: Vec<_> = rows
+        .into_iter()
+        .map(|u| {
+            json!({
+                "id": u.0,
+                "email": u.1,
+                "name": u.2,
+                "isActive": u.3,
+                "role": u.4,
+                "businessUnitId": u.5,
+                "createdAt": u.6,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "users": users })).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateUserBody {
+    pub email: String,
+    pub name: String,
+    pub password: String,
+    pub role_code: String,
+    pub business_unit_id: Option<String>,
+}
+
+pub async fn create_user(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<CreateUserBody>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+
+    let role = RoleCode::from_str_opt(&body.role_code)
+        .ok_or_else(|| AppError::BadRequest("Invalid roleCode.".to_string()))?;
+    let role_row: (String,) = sqlx::query_as(r#"SELECT id FROM "Role" WHERE code::text = $1"#)
+        .bind(role.as_str())
+        .fetch_one(&state.pool)
+        .await?;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        r#"
+        INSERT INTO "User" (id, email, name, "passwordHash", "roleId", "businessUnitId", "isActive", "sessionVersion", "createdAt", "updatedAt")
+        VALUES ($1, $2, $3, $4, $5, $6, true, 1, NOW(), NOW())
+        "#,
+    )
+    .bind(&id)
+    .bind(body.email.trim().to_lowercase())
+    .bind(body.name.trim())
+    .bind(hash_password(&body.password))
+    .bind(&role_row.0)
+    .bind(&body.business_unit_id)
+    .execute(&state.pool)
+    .await?;
+
+    Ok((StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchUserBody {
+    pub id: String,
+    pub is_active: Option<bool>,
+    pub role_code: Option<String>,
+}
+
+pub async fn patch_user(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<PatchUserBody>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+
+    if let Some(active) = body.is_active {
+        sqlx::query(r#"UPDATE "User" SET "isActive" = $1, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(active)
+            .bind(&body.id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if let Some(ref rc) = body.role_code {
+        if let Some(role) = RoleCode::from_str_opt(rc) {
+            let role_row: (String,) = sqlx::query_as(r#"SELECT id FROM "Role" WHERE code::text = $1"#)
+                .bind(role.as_str())
+                .fetch_one(&state.pool)
+                .await?;
+            sqlx::query(r#"UPDATE "User" SET "roleId" = $1, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW() WHERE id = $2"#)
+                .bind(&role_row.0)
+                .bind(&body.id)
+                .execute(&state.pool)
+                .await?;
+        }
+    }
+
+    Ok(Json(json!({ "ok": true })).into_response())
+}
+
+pub async fn list_business_units(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+
+    let rows: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
+        r#"SELECT id, code, name, country, "headName" FROM "BusinessUnit" ORDER BY code ASC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(json!({
+        "businessUnits": rows.into_iter().map(|r| json!({
+            "id": r.0, "code": r.1, "name": r.2, "country": r.3, "headName": r.4
+        })).collect::<Vec<_>>()
+    }))
+    .into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateBuBody {
+    pub code: String,
+    pub name: String,
+    pub country: String,
+    pub head_name: Option<String>,
+}
+
+pub async fn create_business_unit(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<CreateBuBody>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+
+    let org: (String,) = sqlx::query_as(r#"SELECT id FROM "Organisation" LIMIT 1"#)
+        .fetch_one(&state.pool)
+        .await?;
+    let id = uuid::Uuid::new_v4().to_string();
+
+    sqlx::query(
+        r#"INSERT INTO "BusinessUnit" (id, "organisationId", code, name, country, "headName", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())"#,
+    )
+    .bind(&id)
+    .bind(&org.0)
+    .bind(body.code.trim().to_uppercase())
+    .bind(body.name.trim())
+    .bind(body.country.trim())
+    .bind(&body.head_name)
+    .execute(&state.pool)
+    .await?;
+
+    Ok((StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response())
+}
+
+pub async fn list_alerts(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+
+    let rules: Vec<(String, String, String, String, bool, String, Option<String>)> = sqlx::query_as(
+        r#"SELECT id, "eventType", label, description, "isEnabled", channel::text, "telegramChatId" FROM "AlertRule" ORDER BY "eventType" ASC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let deliveries: Vec<(String, String, String, String, String, String, bool, bool, DateTime<Utc>)> =
+        sqlx::query_as(
+            r#"
+            SELECT id, "eventType", title, message, severity, channel::text, delivered, "isRead", "createdAt"
+            FROM "AlertDelivery"
+            ORDER BY "createdAt" DESC
+            LIMIT 50
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?;
+
+    Ok(Json(json!({
+        "rules": rules.into_iter().map(|r| json!({
+            "id": r.0, "eventType": r.1, "label": r.2, "description": r.3,
+            "isEnabled": r.4, "channel": r.5, "telegramChatId": r.6
+        })).collect::<Vec<_>>(),
+        "deliveries": deliveries.into_iter().map(|d| json!({
+            "id": d.0, "eventType": d.1, "title": d.2, "message": d.3,
+            "severity": d.4, "channel": d.5, "delivered": d.6, "isRead": d.7, "createdAt": d.8
+        })).collect::<Vec<_>>(),
+    }))
+    .into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchAlertBody {
+    pub id: String,
+    pub is_enabled: Option<bool>,
+    pub channel: Option<String>,
+    pub webhook_url: Option<String>,
+    pub telegram_chat_id: Option<String>,
+}
+
+pub async fn patch_alert_rule(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<PatchAlertBody>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+
+    if let Some(enabled) = body.is_enabled {
+        sqlx::query(r#"UPDATE "AlertRule" SET "isEnabled" = $1, "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(enabled)
+            .bind(&body.id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if let Some(ch) = body.channel.as_deref().and_then(AlertChannel::from_str_opt) {
+        sqlx::query(r#"UPDATE "AlertRule" SET channel = $1::"AlertChannel", "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(ch.as_str())
+            .bind(&body.id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if let Some(ref wh) = body.webhook_url {
+        let enc = encrypt_secret(&state.config, wh);
+        sqlx::query(r#"UPDATE "AlertRule" SET "webhookUrl" = $1, "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(&enc)
+            .bind(&body.id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if let Some(ref chat_id) = body.telegram_chat_id {
+        sqlx::query(r#"UPDATE "AlertRule" SET "telegramChatId" = $1, "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(chat_id.trim())
+            .bind(&body.id)
+            .execute(&state.pool)
+            .await?;
+    }
+
+    Ok(Json(json!({ "ok": true })).into_response())
+}
+
+pub async fn run_alerts_digest(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+
+    let (appetite_breaches, overdue_actions, overdue_appraisals) =
+        run_governance_digest_alerts(&state.pool, &state.config).await?;
+
+    Ok(Json(json!({
+        "ok": true,
+        "digest": {
+            "appetiteBreaches": appetite_breaches,
+            "overdueActions": overdue_actions,
+            "overdueAppraisals": overdue_appraisals,
+        }
+    }))
+    .into_response())
+}
+
+pub async fn list_audit_logs(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AuditRead)).await?;
+
+    let checkpoint = state
+        .config
+        .audit_checkpoint_at
+        .as_deref()
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| d.with_timezone(&Utc));
+
+    let verification = verify_audit_log_chain(&state.pool, checkpoint).await?;
+
+    let entries: Vec<(String, String, String, String, String, Option<String>, DateTime<Utc>)> =
+        sqlx::query_as(
+            r#"
+            SELECT id, "actorEmail", action, "entityType", "entityId", "entryHash", "createdAt"
+            FROM "AuditLogEntry"
+            ORDER BY "createdAt" DESC
+            LIMIT 200
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?;
+
+    Ok(Json(json!({
+        "verification": verification,
+        "entries": entries.into_iter().map(|e| json!({
+            "id": e.0, "actorEmail": e.1, "action": e.2,
+            "entityType": e.3, "entityId": e.4, "entryHash": e.5, "createdAt": e.6
+        })).collect::<Vec<_>>()
+    }))
+    .into_response())
+}
+
+pub async fn get_ai_config(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+
+    let cfg = get_stored_ai_config(&state.pool, &state.config).await;
+    Ok(Json(json!({ "config": mask_ai_config(&cfg) })).into_response())
+}
+
+pub async fn patch_ai_config(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(mut body): Json<AiProviderConfig>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+
+    let existing = get_stored_ai_config(&state.pool, &state.config).await;
+    if body.api_key.trim().is_empty() {
+        body.api_key = existing.api_key;
+    }
+    body.api_key = encrypt_secret(&state.config, &body.api_key);
+    let val_json = serde_json::to_value(&body).unwrap_or_default();
+
+    sqlx::query(
+        r#"
+        INSERT INTO "GovernanceConfig" (id, key, "valueJson", description, "updatedById", "updatedAt")
+        VALUES ($1, $2, $3, 'BYO-AI Insights provider configuration', $4, NOW())
+        ON CONFLICT (key) DO UPDATE SET "valueJson" = EXCLUDED."valueJson", "updatedById" = EXCLUDED."updatedById", "updatedAt" = NOW()
+        "#,
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(AI_PROVIDER_CONFIG_KEY)
+    .bind(&val_json)
+    .bind(&session.id)
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(json!({ "ok": true })).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiInsightsBody {
+    pub scope: Option<String>,
+    pub prompt: Option<String>,
+}
+
+pub async fn post_ai_insights(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<AiInsightsBody>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+
+    let asset_count: (i64,) = sqlx::query_as(r#"SELECT COUNT(*) FROM "AIAsset""#)
+        .fetch_one(&state.pool)
+        .await?;
+    let risk_breaches: (i64,) = sqlx::query_as(
+        r#"SELECT COUNT(*) FROM "Risk" WHERE status::text <> 'CLOSED' AND ("residualLikelihood" * "residualImpact") > 12"#,
+    )
+    .fetch_one(&state.pool)
+    .await?;
+
+    let scope = body.scope.unwrap_or_else(|| "EXECUTIVE".to_string());
+    let system_prompt = "You are Aegis AI Governance Advisor. Provide concise, evidence-based governance insights aligned with FRAME and AAEF.";
+    let user_prompt = body.prompt.unwrap_or_else(|| {
+        format!(
+            "Summarize governance posture for scope {scope}: {} total AI assets, {} open risks above appetite.",
+            asset_count.0, risk_breaches.0
+        )
+    });
+
+    let (text, provider, model) =
+        generate_ai_completion(&state.pool, &state.config, system_prompt, &user_prompt, None)
+            .await
+            .map_err(AppError::BadRequest)?;
+
+    Ok(Json(json!({
+        "insight": text,
+        "provider": provider,
+        "model": model,
+    }))
+    .into_response())
+}

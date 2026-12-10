@@ -1,0 +1,838 @@
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::{HeaderMap, header},
+    response::{IntoResponse, Response},
+};
+use axum_extra::extract::CookieJar;
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::{
+    audit::{AuditInput, write_audit_log},
+    auth::{
+        session::{SESSION_COOKIE_NAME, require_api_session},
+        telemetry_key::authenticate_telemetry_or_session,
+    },
+    csv_util::{parse_csv, to_csv},
+    error::{AppError, AppResult},
+    models::{
+        AssetType, AutonomyLevel, Currency, DataSensitivity, LifecycleStage, RoleCode,
+        RuntimeGateStatus, SourcingType,
+    },
+    rbac::{Permission, can_access_asset_for_read, can_access_asset_for_write},
+    state::AppState,
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetsQuery {
+    pub search: Option<String>,
+    pub business_unit_id: Option<String>,
+    pub country: Option<String>,
+    pub lifecycle_stage: Option<String>,
+    pub is_agent: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct AssetListRow {
+    id: String,
+    asset_code: String,
+    name: String,
+    description: String,
+    asset_type: String,
+    business_unit_id: String,
+    country: String,
+    owner_id: Option<String>,
+    overseer_id: Option<String>,
+    escalation_path: Option<String>,
+    lifecycle_stage: String,
+    autonomy_level: String,
+    data_sensitivity: String,
+    jurisdictions: Vec<String>,
+    sourcing_type: String,
+    vendor_name: Option<String>,
+    is_agent: bool,
+    runtime_gate_status: String,
+    runtime_gate_reason: Option<String>,
+    quarterly_budget_amount: Option<f64>,
+    quarterly_budget_currency: String,
+    created_at: DateTime<Utc>,
+    bu_code: String,
+    bu_name: String,
+    owner_name: Option<String>,
+    overseer_name: Option<String>,
+}
+
+pub async fn list_assets(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<AssetsQuery>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+
+    let rows: Vec<AssetListRow> = sqlx::query_as(
+        r#"
+        SELECT a.id, a."assetCode" AS asset_code, a.name, a.description, a."assetType"::text AS asset_type,
+               a."businessUnitId" AS business_unit_id, a.country, a."ownerId" AS owner_id,
+               a."overseerId" AS overseer_id, a."escalationPath" AS escalation_path,
+               a."lifecycleStage"::text AS lifecycle_stage, a."autonomyLevel"::text AS autonomy_level,
+               a."dataSensitivity"::text AS data_sensitivity, a.jurisdictions,
+               a."sourcingType"::text AS sourcing_type, a."vendorName" AS vendor_name, a."isAgent" AS is_agent,
+               a."runtimeGateStatus"::text AS runtime_gate_status, a."runtimeGateReason" AS runtime_gate_reason,
+               a."quarterlyBudgetAmount" AS quarterly_budget_amount,
+               a."quarterlyBudgetCurrency"::text AS quarterly_budget_currency, a."createdAt" AS created_at,
+               bu.code AS bu_code, bu.name AS bu_name, owner.name AS owner_name, overseer.name AS overseer_name
+        FROM "AIAsset" a
+        JOIN "BusinessUnit" bu ON bu.id = a."businessUnitId"
+        LEFT JOIN "User" owner ON owner.id = a."ownerId"
+        LEFT JOIN "User" overseer ON overseer.id = a."overseerId"
+        ORDER BY a."assetCode" ASC
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let filtered: Vec<_> = rows
+        .into_iter()
+        .filter(|r| {
+            if !can_access_asset_for_read(
+                &session.id,
+                session.role,
+                session.business_unit_id.as_deref(),
+                r.owner_id.as_deref(),
+                r.overseer_id.as_deref(),
+                &r.business_unit_id,
+            ) {
+                return false;
+            }
+            if let Some(ref bu) = q.business_unit_id {
+                if !bu.is_empty() && &r.business_unit_id != bu {
+                    return false;
+                }
+            }
+            if let Some(ref country) = q.country {
+                if !country.is_empty() && &r.country != country {
+                    return false;
+                }
+            }
+            if let Some(ref stage) = q.lifecycle_stage {
+                if !stage.is_empty() && &r.lifecycle_stage != stage {
+                    return false;
+                }
+            }
+            if let Some(ref is_ag) = q.is_agent {
+                if is_ag == "true" && !r.is_agent {
+                    return false;
+                }
+                if is_ag == "false" && r.is_agent {
+                    return false;
+                }
+            }
+            if let Some(ref s) = q.search {
+                let s_low = s.trim().to_lowercase();
+                if !s_low.is_empty()
+                    && !r.asset_code.to_lowercase().contains(&s_low)
+                    && !r.name.to_lowercase().contains(&s_low)
+                    && !r.description.to_lowercase().contains(&s_low)
+                {
+                    return false;
+                }
+            }
+            true
+        })
+        .map(|r| {
+            json!({
+                "id": r.id,
+                "assetCode": r.asset_code,
+                "name": r.name,
+                "description": r.description,
+                "assetType": r.asset_type,
+                "businessUnitId": r.business_unit_id,
+                "country": r.country,
+                "ownerId": r.owner_id,
+                "overseerId": r.overseer_id,
+                "escalationPath": r.escalation_path,
+                "lifecycleStage": r.lifecycle_stage,
+                "autonomyLevel": r.autonomy_level,
+                "dataSensitivity": r.data_sensitivity,
+                "jurisdictions": r.jurisdictions,
+                "sourcingType": r.sourcing_type,
+                "vendorName": r.vendor_name,
+                "isAgent": r.is_agent,
+                "runtimeGateStatus": r.runtime_gate_status,
+                "runtimeGateReason": r.runtime_gate_reason,
+                "quarterlyBudgetAmount": r.quarterly_budget_amount,
+                "quarterlyBudgetCurrency": r.quarterly_budget_currency,
+                "createdAt": r.created_at,
+                "businessUnit": { "code": r.bu_code, "name": r.bu_name },
+                "owner": r.owner_name.map(|n| json!({ "name": n })),
+                "overseer": r.overseer_name.map(|n| json!({ "name": n })),
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "assets": filtered })).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateAssetBody {
+    pub asset_code: Option<String>,
+    pub name: String,
+    pub description: Option<String>,
+    pub asset_type: Option<String>,
+    pub business_unit_id: Option<String>,
+    pub country: Option<String>,
+    pub owner_id: Option<String>,
+    pub overseer_id: Option<String>,
+    pub escalation_path: Option<String>,
+    pub lifecycle_stage: Option<String>,
+    pub autonomy_level: Option<String>,
+    pub data_sensitivity: Option<String>,
+    pub jurisdictions: Option<Vec<String>>,
+    pub sourcing_type: Option<String>,
+    pub vendor_name: Option<String>,
+    pub is_agent: Option<bool>,
+    pub quarterly_budget_amount: Option<f64>,
+    pub quarterly_budget_currency: Option<String>,
+}
+
+pub async fn create_asset(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<CreateAssetBody>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+
+    if body.name.trim().is_empty() {
+        return Err(AppError::BadRequest("Asset name is required.".to_string()));
+    }
+
+    let bu_id = if let Some(bu) = body.business_unit_id.filter(|s| !s.is_empty()) {
+        if session.role == RoleCode::AssetOwner
+            && session.business_unit_id.as_deref() != Some(bu.as_str())
+        {
+            return Err(AppError::Forbidden(
+                "Asset Owners may only create assets in their assigned business unit.".to_string(),
+            ));
+        }
+        bu
+    } else if let Some(ref sbu) = session.business_unit_id {
+        sbu.clone()
+    } else {
+        let first_bu: Option<(String,)> =
+            sqlx::query_as(r#"SELECT id FROM "BusinessUnit" LIMIT 1"#)
+                .fetch_optional(&state.pool)
+                .await?;
+        first_bu
+            .map(|r| r.0)
+            .ok_or_else(|| AppError::BadRequest("No business unit configured.".to_string()))?
+    };
+
+    let asset_code = body.asset_code.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+        let num = (Utc::now().timestamp_millis() % 9000) + 1000;
+        format!("AI-{num}")
+    });
+
+    let asset_type = body
+        .asset_type
+        .as_deref()
+        .and_then(AssetType::from_str_opt)
+        .unwrap_or(AssetType::Copilot);
+    let lifecycle_stage = body
+        .lifecycle_stage
+        .as_deref()
+        .and_then(LifecycleStage::from_str_opt)
+        .unwrap_or(LifecycleStage::Idea);
+    let autonomy_level = body
+        .autonomy_level
+        .as_deref()
+        .and_then(AutonomyLevel::from_str_opt)
+        .unwrap_or(AutonomyLevel::Assistive);
+    let data_sensitivity = body
+        .data_sensitivity
+        .as_deref()
+        .and_then(DataSensitivity::from_str_opt)
+        .unwrap_or(DataSensitivity::Internal);
+    let sourcing_type = body
+        .sourcing_type
+        .as_deref()
+        .and_then(SourcingType::from_str_opt)
+        .unwrap_or(SourcingType::InHouse);
+    let budget_currency = body
+        .quarterly_budget_currency
+        .as_deref()
+        .and_then(Currency::from_str_opt)
+        .unwrap_or(Currency::Sgd);
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let is_agent = body.is_agent.unwrap_or(asset_type == AssetType::AutonomousAgent);
+    let owner_id = body.owner_id.or_else(|| {
+        if session.role == RoleCode::AssetOwner {
+            Some(session.id.clone())
+        } else {
+            None
+        }
+    });
+
+    sqlx::query(
+        r#"
+        INSERT INTO "AIAsset"
+          (id, "assetCode", name, description, "assetType", "businessUnitId", country,
+           "ownerId", "overseerId", "escalationPath", "lifecycleStage", "autonomyLevel",
+           "dataSensitivity", jurisdictions, "sourcingType", "vendorName", "isAgent",
+           "quarterlyBudgetAmount", "quarterlyBudgetCurrency", "createdAt", "updatedAt")
+        VALUES ($1, $2, $3, $4, $5::"AssetType", $6, $7, $8, $9, $10,
+                $11::"LifecycleStage", $12::"AutonomyLevel", $13::"DataSensitivity",
+                $14, $15::"SourcingType", $16, $17, $18, $19::"Currency", NOW(), NOW())
+        "#,
+    )
+    .bind(&id)
+    .bind(&asset_code)
+    .bind(body.name.trim())
+    .bind(body.description.unwrap_or_default().trim())
+    .bind(asset_type.as_str())
+    .bind(&bu_id)
+    .bind(body.country.unwrap_or_else(|| "Singapore".to_string()))
+    .bind(&owner_id)
+    .bind(&body.overseer_id)
+    .bind(&body.escalation_path)
+    .bind(lifecycle_stage.as_str())
+    .bind(autonomy_level.as_str())
+    .bind(data_sensitivity.as_str())
+    .bind(&body.jurisdictions.unwrap_or_default())
+    .bind(sourcing_type.as_str())
+    .bind(&body.vendor_name)
+    .bind(is_agent)
+    .bind(body.quarterly_budget_amount)
+    .bind(budget_currency.as_str())
+    .execute(&state.pool)
+    .await?;
+
+    let _ = write_audit_log(
+        &state.pool,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "ASSET_CREATED".to_string(),
+            entity_type: "AI_ASSET".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(json!({ "assetCode": asset_code, "name": body.name })),
+        },
+    )
+    .await;
+
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(json!({ "asset": { "id": id, "assetCode": asset_code, "name": body.name } })),
+    )
+        .into_response())
+}
+
+#[derive(sqlx::FromRow)]
+struct AssetDetailRow {
+    id: String,
+    asset_code: String,
+    name: String,
+    description: String,
+    asset_type: String,
+    business_unit_id: String,
+    country: String,
+    owner_id: Option<String>,
+    overseer_id: Option<String>,
+    escalation_path: Option<String>,
+    lifecycle_stage: String,
+    autonomy_level: String,
+    data_sensitivity: String,
+    jurisdictions: Vec<String>,
+    sourcing_type: String,
+    vendor_name: Option<String>,
+    is_agent: bool,
+    runtime_gate_status: String,
+    runtime_gate_reason: Option<String>,
+    quarterly_budget_amount: Option<f64>,
+    quarterly_budget_currency: String,
+}
+
+pub async fn get_asset(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Path(id): Path<String>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+
+    let row: Option<AssetDetailRow> = sqlx::query_as(
+        r#"
+        SELECT id, "assetCode" AS asset_code, name, description, "assetType"::text AS asset_type,
+               "businessUnitId" AS business_unit_id, country, "ownerId" AS owner_id,
+               "overseerId" AS overseer_id, "escalationPath" AS escalation_path,
+               "lifecycleStage"::text AS lifecycle_stage, "autonomyLevel"::text AS autonomy_level,
+               "dataSensitivity"::text AS data_sensitivity, jurisdictions,
+               "sourcingType"::text AS sourcing_type, "vendorName" AS vendor_name, "isAgent" AS is_agent,
+               "runtimeGateStatus"::text AS runtime_gate_status, "runtimeGateReason" AS runtime_gate_reason,
+               "quarterlyBudgetAmount" AS quarterly_budget_amount,
+               "quarterlyBudgetCurrency"::text AS quarterly_budget_currency
+        FROM "AIAsset"
+        WHERE id = $1 OR "assetCode" = $1
+        "#,
+    )
+    .bind(&id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let Some(r) = row else {
+        return Err(AppError::NotFound("AI asset not found.".to_string()));
+    };
+
+    if !can_access_asset_for_read(
+        &session.id,
+        session.role,
+        session.business_unit_id.as_deref(),
+        r.owner_id.as_deref(),
+        r.overseer_id.as_deref(),
+        &r.business_unit_id,
+    ) {
+        return Err(AppError::Forbidden("Access denied for this asset.".to_string()));
+    }
+
+    Ok(Json(json!({
+        "asset": {
+            "id": r.id,
+            "assetCode": r.asset_code,
+            "name": r.name,
+            "description": r.description,
+            "assetType": r.asset_type,
+            "businessUnitId": r.business_unit_id,
+            "country": r.country,
+            "ownerId": r.owner_id,
+            "overseerId": r.overseer_id,
+            "escalationPath": r.escalation_path,
+            "lifecycleStage": r.lifecycle_stage,
+            "autonomyLevel": r.autonomy_level,
+            "dataSensitivity": r.data_sensitivity,
+            "jurisdictions": r.jurisdictions,
+            "sourcingType": r.sourcing_type,
+            "vendorName": r.vendor_name,
+            "isAgent": r.is_agent,
+            "runtimeGateStatus": r.runtime_gate_status,
+            "runtimeGateReason": r.runtime_gate_reason,
+            "quarterlyBudgetAmount": r.quarterly_budget_amount,
+            "quarterlyBudgetCurrency": r.quarterly_budget_currency,
+        }
+    }))
+    .into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAssetBody {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub lifecycle_stage: Option<String>,
+    pub autonomy_level: Option<String>,
+    pub owner_id: Option<String>,
+    pub overseer_id: Option<String>,
+    pub escalation_path: Option<String>,
+    pub quarterly_budget_amount: Option<f64>,
+}
+
+pub async fn update_asset(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateAssetBody>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+
+    let existing: Option<(String, Option<String>, Option<String>, String)> = sqlx::query_as(
+        r#"SELECT id, "ownerId", "overseerId", "businessUnitId" FROM "AIAsset" WHERE id = $1"#,
+    )
+    .bind(&id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let Some((asset_id, owner_id, overseer_id, bu_id)) = existing else {
+        return Err(AppError::NotFound("AI asset not found.".to_string()));
+    };
+
+    if !can_access_asset_for_write(
+        &session.id,
+        session.role,
+        session.business_unit_id.as_deref(),
+        owner_id.as_deref(),
+        overseer_id.as_deref(),
+        &bu_id,
+    ) {
+        return Err(AppError::Forbidden("Insufficient permissions for this asset.".to_string()));
+    }
+
+    if let Some(name) = body.name {
+        sqlx::query(r#"UPDATE "AIAsset" SET name = $1, "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(name.trim())
+            .bind(&asset_id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if let Some(desc) = body.description {
+        sqlx::query(r#"UPDATE "AIAsset" SET description = $1, "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(desc.trim())
+            .bind(&asset_id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if let Some(stage) = body.lifecycle_stage.as_deref().and_then(LifecycleStage::from_str_opt) {
+        sqlx::query(r#"UPDATE "AIAsset" SET "lifecycleStage" = $1::"LifecycleStage", "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(stage.as_str())
+            .bind(&asset_id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if let Some(aut) = body.autonomy_level.as_deref().and_then(AutonomyLevel::from_str_opt) {
+        sqlx::query(r#"UPDATE "AIAsset" SET "autonomyLevel" = $1::"AutonomyLevel", "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(aut.as_str())
+            .bind(&asset_id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if let Some(esc) = body.escalation_path {
+        sqlx::query(r#"UPDATE "AIAsset" SET "escalationPath" = $1, "rolesLastReviewedAt" = NOW(), "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(esc.trim())
+            .bind(&asset_id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if let Some(budget) = body.quarterly_budget_amount {
+        sqlx::query(r#"UPDATE "AIAsset" SET "quarterlyBudgetAmount" = $1, "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(budget)
+            .bind(&asset_id)
+            .execute(&state.pool)
+            .await?;
+    }
+
+    let _ = write_audit_log(
+        &state.pool,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "ASSET_UPDATED".to_string(),
+            entity_type: "AI_ASSET".to_string(),
+            entity_id: asset_id.clone(),
+            before_state: None,
+            after_state: Some(json!({ "id": asset_id })),
+        },
+    )
+    .await;
+
+    Ok(Json(json!({ "ok": true, "id": asset_id })).into_response())
+}
+
+pub async fn delete_asset(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Path(id): Path<String>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AdminConfig)).await?;
+
+    sqlx::query(r#"DELETE FROM "AIAsset" WHERE id = $1"#)
+        .bind(&id)
+        .execute(&state.pool)
+        .await?;
+
+    let _ = write_audit_log(
+        &state.pool,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "ASSET_DELETED".to_string(),
+            entity_type: "AI_ASSET".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: None,
+        },
+    )
+    .await;
+
+    Ok(Json(json!({ "ok": true })).into_response())
+}
+
+pub async fn get_asset_gate(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> AppResult<Response> {
+    let session_token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+
+    let asset: Option<(String, String, String, String, Option<String>)> = sqlx::query_as(
+        r#"
+        SELECT id, "assetCode", name, "runtimeGateStatus"::text, "runtimeGateReason"
+        FROM "AIAsset"
+        WHERE id = $1 OR "assetCode" = $1
+        "#,
+    )
+    .bind(&id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let Some((asset_id, asset_code, name, gate_status, gate_reason)) = asset else {
+        return Err(AppError::NotFound("AI asset not found.".to_string()));
+    };
+
+    let _auth = authenticate_telemetry_or_session(
+        &state.pool,
+        &state.config,
+        &headers,
+        session_token,
+        Permission::AssetsRead,
+        Some(&asset_code),
+    )
+    .await?;
+
+    Ok(Json(json!({
+        "assetId": asset_id,
+        "assetCode": asset_code,
+        "name": name,
+        "gateStatus": gate_status,
+        "allowed": gate_status == "ALLOW",
+        "reason": gate_reason,
+    }))
+    .into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchGateBody {
+    pub runtime_gate_status: String,
+    pub runtime_gate_reason: Option<String>,
+}
+
+pub async fn patch_asset_gate(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Path(id): Path<String>,
+    Json(body): Json<PatchGateBody>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+
+    let next_gate = RuntimeGateStatus::from_str_opt(&body.runtime_gate_status)
+        .ok_or_else(|| AppError::BadRequest("Invalid runtimeGateStatus.".to_string()))?;
+
+    sqlx::query(
+        r#"
+        UPDATE "AIAsset"
+        SET "runtimeGateStatus" = $1::"RuntimeGateStatus",
+            "runtimeGateReason" = $2,
+            "updatedAt" = NOW()
+        WHERE id = $3 OR "assetCode" = $3
+        "#,
+    )
+    .bind(next_gate.as_str())
+    .bind(&body.runtime_gate_reason)
+    .bind(&id)
+    .execute(&state.pool)
+    .await?;
+
+    let _ = write_audit_log(
+        &state.pool,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "RUNTIME_GATE_UPDATED".to_string(),
+            entity_type: "AI_ASSET".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(json!({ "runtimeGateStatus": next_gate.as_str(), "reason": body.runtime_gate_reason })),
+        },
+    )
+    .await;
+
+    Ok(Json(json!({ "ok": true, "runtimeGateStatus": next_gate.as_str() })).into_response())
+}
+
+pub async fn export_assets_csv(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        bool,
+        Option<String>,
+        Option<String>,
+        String,
+    )> = sqlx::query_as(
+        r#"
+        SELECT a."assetCode", a.name, a."assetType"::text, bu.code, a.country,
+               a."lifecycleStage"::text, a."autonomyLevel"::text, a."dataSensitivity"::text,
+               a."isAgent", a."ownerId", a."overseerId", a."businessUnitId"
+        FROM "AIAsset" a
+        JOIN "BusinessUnit" bu ON bu.id = a."businessUnitId"
+        ORDER BY a."assetCode" ASC
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let csv_rows: Vec<Vec<String>> = rows
+        .into_iter()
+        .filter(|r| {
+            can_access_asset_for_read(
+                &session.id,
+                session.role,
+                session.business_unit_id.as_deref(),
+                r.9.as_deref(),
+                r.10.as_deref(),
+                &r.11,
+            )
+        })
+        .map(|r| {
+            vec![
+                r.0,
+                r.1,
+                r.2,
+                r.3,
+                r.4,
+                r.5,
+                r.6,
+                r.7,
+                if r.8 { "true" } else { "false" }.to_string(),
+            ]
+        })
+        .collect();
+
+    let csv_text = to_csv(
+        &[
+            "assetCode",
+            "name",
+            "assetType",
+            "businessUnitCode",
+            "country",
+            "lifecycleStage",
+            "autonomyLevel",
+            "dataSensitivity",
+            "isAgent",
+        ],
+        &csv_rows,
+    );
+
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"aegis-assets.csv\"",
+            ),
+        ],
+        csv_text,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+pub struct CsvImportBody {
+    pub csv: String,
+}
+
+pub async fn import_assets_csv(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<CsvImportBody>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+
+    let parsed = parse_csv(&body.csv);
+    let mut imported = 0usize;
+
+    let default_bu: Option<(String,)> =
+        sqlx::query_as(r#"SELECT id FROM "BusinessUnit" LIMIT 1"#)
+            .fetch_optional(&state.pool)
+            .await?;
+    let default_bu_id = default_bu
+        .map(|r| r.0)
+        .ok_or_else(|| AppError::BadRequest("No business unit exists.".to_string()))?;
+
+    for row in parsed.rows {
+        let Some(name) = row.get("name").filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let code = row
+            .get("assetCode")
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .unwrap_or_else(|| format!("AI-{}", (Utc::now().timestamp_millis() % 9000) + 1000));
+        let asset_type = row
+            .get("assetType")
+            .and_then(|s| AssetType::from_str_opt(s))
+            .unwrap_or(AssetType::Copilot);
+        let stage = row
+            .get("lifecycleStage")
+            .and_then(|s| LifecycleStage::from_str_opt(s))
+            .unwrap_or(LifecycleStage::Idea);
+        let autonomy = row
+            .get("autonomyLevel")
+            .and_then(|s| AutonomyLevel::from_str_opt(s))
+            .unwrap_or(AutonomyLevel::Assistive);
+        let country = row
+            .get("country")
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .unwrap_or_else(|| "Singapore".to_string());
+        let is_agent = row.get("isAgent").map(|s| s == "true").unwrap_or(false);
+
+        sqlx::query(
+            r#"
+            INSERT INTO "AIAsset"
+              (id, "assetCode", name, description, "assetType", "businessUnitId", country,
+               "lifecycleStage", "autonomyLevel", "isAgent", "createdAt", "updatedAt")
+            VALUES ($1, $2, $3, $4, $5::"AssetType", $6, $7, $8::"LifecycleStage", $9::"AutonomyLevel", $10, NOW(), NOW())
+            ON CONFLICT ("assetCode") DO UPDATE SET name = EXCLUDED.name, "updatedAt" = NOW()
+            "#,
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(&code)
+        .bind(name)
+        .bind(row.get("description").cloned().unwrap_or_default())
+        .bind(asset_type.as_str())
+        .bind(&default_bu_id)
+        .bind(&country)
+        .bind(stage.as_str())
+        .bind(autonomy.as_str())
+        .bind(is_agent)
+        .execute(&state.pool)
+        .await?;
+
+        imported += 1;
+    }
+
+    let _ = write_audit_log(
+        &state.pool,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "ASSETS_IMPORTED".to_string(),
+            entity_type: "AI_ASSET".to_string(),
+            entity_id: "BULK".to_string(),
+            before_state: None,
+            after_state: Some(json!({ "imported": imported })),
+        },
+    )
+    .await;
+
+    Ok(Json(json!({ "ok": true, "imported": imported })).into_response())
+}

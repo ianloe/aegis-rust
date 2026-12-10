@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} | Aegis{% endblock %}
+{% block page_title %}{{ heading }}{% endblock %}
+{% block content %}
+<div class="bg-white rounded-lg border border-slate-200 p-6 shadow-sm mb-6">
+  <p class="text-sm text-slate-600 mb-4">{{ subtitle }}</p>
+  <div id="moduleContent" class="text-sm text-slate-700">
+    <div class="text-slate-400">Loading live data from <code>{{ api_endpoint }}</code>...</div>
+  </div>
+</div>
+
+<script>
+  (async function loadModule() {
+    const endpoint = "{{ api_endpoint }}";
+    if (!endpoint) {
+      document.getElementById('moduleContent').innerHTML = `{{ static_html|safe }}`;
+      return;
+    }
+    try {
+      const res = await fetch(endpoint);
+      const data = await res.json();
+      document.getElementById('moduleContent').innerHTML =
+        '<pre class="bg-slate-900 text-slate-100 p-4 rounded-lg overflow-x-auto text-xs">' +
+        JSON.stringify(data, null, 2) +
+        '</pre>';
+    } catch (e) {
+      document.getElementById('moduleContent').textContent = 'Failed to load module data.';
+    }
+  })();
+</script>
+{% endblock %}

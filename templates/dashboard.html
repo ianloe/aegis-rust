@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Executive Dashboard | Aegis{% endblock %}
+{% block page_title %}Executive Governance Command Centre{% endblock %}
+{% block content %}
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+  <div class="bg-white p-5 rounded-lg border border-slate-200 shadow-sm">
+    <div class="text-xs font-semibold text-slate-500 uppercase">AI Portfolio</div>
+    <div class="text-2xl font-bold text-slate-900 mt-1">{{ total_assets }} Assets</div>
+    <div class="text-xs text-slate-500 mt-1">{{ agent_assets }} AAEF Agents</div>
+  </div>
+  <div class="bg-white p-5 rounded-lg border border-slate-200 shadow-sm">
+    <div class="text-xs font-semibold text-slate-500 uppercase">Avg FRAME Maturity</div>
+    <div class="text-2xl font-bold text-emerald-700 mt-1">{{ avg_frame }} / 4.00</div>
+    <div class="text-xs text-slate-500 mt-1">5-Dimension Envelope</div>
+  </div>
+  <div class="bg-white p-5 rounded-lg border border-slate-200 shadow-sm">
+    <div class="text-xs font-semibold text-slate-500 uppercase">Risk-Adjusted ROI</div>
+    <div class="text-2xl font-bold text-sky-700 mt-1">{{ risk_adjusted_roi }}%</div>
+    <div class="text-xs text-slate-500 mt-1">Headline ROI: {{ headline_roi }}%</div>
+  </div>
+  <div class="bg-white p-5 rounded-lg border border-slate-200 shadow-sm">
+    <div class="text-xs font-semibold text-slate-500 uppercase">Appetite &amp; Actions</div>
+    <div class="text-2xl font-bold text-amber-700 mt-1">{{ appetite_breaches }} Breaches</div>
+    <div class="text-xs text-slate-500 mt-1">{{ overdue_actions }} Overdue Actions</div>
+  </div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="font-semibold text-slate-800">Portfolio Quick Links</h2>
+    </div>
+    <div class="grid grid-cols-2 gap-3 text-sm">
+      <a href="/assets" class="p-3 rounded border border-slate-200 hover:bg-slate-50">Manage AI Assets &rarr;</a>
+      <a href="/frame" class="p-3 rounded border border-slate-200 hover:bg-slate-50">FRAME Assessments &rarr;</a>
+      <a href="/aaef" class="p-3 rounded border border-slate-200 hover:bg-slate-50">AAEF Appraisals &rarr;</a>
+      <a href="/risks" class="p-3 rounded border border-slate-200 hover:bg-slate-50">Risk Register &rarr;</a>
+      <a href="/assurance" class="p-3 rounded border border-slate-200 hover:bg-slate-50">AI-BOM &amp; MCP/A2A &rarr;</a>
+      <a href="/shadow-ai" class="p-3 rounded border border-slate-200 hover:bg-slate-50">Shadow AI Discovery &rarr;</a>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="font-semibold text-slate-800">BYO-AI Governance Briefing</h2>
+      <button onclick="generateInsight()" class="px-3 py-1.5 text-xs bg-sky-700 text-white rounded hover:bg-sky-800">Generate Insight</button>
+    </div>
+    <div id="insightBox" class="text-sm text-slate-600 whitespace-pre-wrap">Click "Generate Insight" to query your configured BYO-AI provider (OpenRouter, Gemini, Claude, OpenAI, or Ollama).</div>
+  </div>
+</div>
+
+<script>
+  async function generateInsight() {
+    const box = document.getElementById('insightBox');
+    box.textContent = 'Generating executive briefing...';
+    const res = await fetch('/api/ai/insights', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'EXECUTIVE' }),
+    });
+    const data = await res.json();
+    box.textContent = res.ok ? data.insight : (data.error || 'AI provider not configured.');
+  }
+</script>
+{% endblock %}

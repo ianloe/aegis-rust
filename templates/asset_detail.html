@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ asset_code }} | Aegis{% endblock %}
+{% block page_title %}{{ asset_code }} &mdash; {{ name }}{% endblock %}
+{% block content %}
+<div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm mb-6">
+  <div class="flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <div class="text-xs text-slate-500">{{ asset_type }} &bull; {{ lifecycle_stage }} &bull; {{ autonomy_level }}</div>
+      <p class="text-sm text-slate-700 mt-1">{{ description }}</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <span class="text-xs font-semibold px-2.5 py-1 rounded bg-slate-100">Runtime Gate: {{ runtime_gate_status }}</span>
+      <button onclick="setGate('ALLOW')" class="px-2.5 py-1 text-xs bg-emerald-600 text-white rounded">Allow</button>
+      <button onclick="setGate('RESTRICTED')" class="px-2.5 py-1 text-xs bg-amber-600 text-white rounded">Restrict</button>
+      <button onclick="setGate('SUSPENDED')" class="px-2.5 py-1 text-xs bg-red-600 text-white rounded">Suspend</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  async function setGate(status) {
+    const res = await fetch('/api/assets/{{ asset_id }}/gate', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runtimeGateStatus: status, runtimeGateReason: 'Updated via Asset Detail UI' }),
+    });
+    if (res.ok) window.location.reload();
+  }
+</script>
+{% endblock %}

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}Aegis AI Governance Platform{% endblock %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex">
+  <!-- Sidebar -->
+  <aside class="w-64 bg-slate-900 text-slate-100 flex-shrink-0 flex flex-col border-r border-slate-800">
+    <div class="p-4 border-b border-slate-800 flex items-center gap-3">
+      <img src="/static/aegis-logo.png" alt="Aegis" class="h-8 w-auto rounded bg-white p-0.5" />
+      <div>
+        <div class="font-bold text-sm tracking-wide">AEGIS</div>
+        <div class="text-[11px] text-slate-400">FRAME &amp; AAEF (Rust)</div>
+      </div>
+    </div>
+
+    <nav class="flex-1 overflow-y-auto p-3 space-y-1 text-sm">
+      <a href="/" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "dashboard" %}bg-sky-700 text-white font-medium{% endif %}">Executive Dashboard</a>
+      <a href="/assets" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "assets" %}bg-sky-700 text-white font-medium{% endif %}">AI Asset Register</a>
+      <a href="/frame" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "frame" %}bg-sky-700 text-white font-medium{% endif %}">FRAME &amp; Authority</a>
+      <a href="/aaef" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "aaef" %}bg-sky-700 text-white font-medium{% endif %}">AAEF Appraisals</a>
+      <a href="/risks" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "risks" %}bg-sky-700 text-white font-medium{% endif %}">Risks &amp; Incidents</a>
+      <a href="/compliance" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "compliance" %}bg-sky-700 text-white font-medium{% endif %}">Compliance Crosswalk</a>
+      <a href="/roi" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "roi" %}bg-sky-700 text-white font-medium{% endif %}">Value &amp; ROI</a>
+      <a href="/assurance" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "assurance" %}bg-sky-700 text-white font-medium{% endif %}">Enterprise Assurance</a>
+      <a href="/shadow-ai" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "shadow-ai" %}bg-sky-700 text-white font-medium{% endif %}">Shadow AI Discovery</a>
+      <a href="/queue" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "queue" %}bg-sky-700 text-white font-medium{% endif %}">Stage-Gate Queue</a>
+      <a href="/vendors" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "vendors" %}bg-sky-700 text-white font-medium{% endif %}">Vendors</a>
+      <a href="/evidence" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "evidence" %}bg-sky-700 text-white font-medium{% endif %}">Evidence Vault</a>
+      <a href="/integrations" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "integrations" %}bg-sky-700 text-white font-medium{% endif %}">Integrations &amp; Alerts</a>
+      <a href="/audit" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "audit" %}bg-sky-700 text-white font-medium{% endif %}">Audit Log</a>
+      <a href="/admin" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "admin" %}bg-sky-700 text-white font-medium{% endif %}">Admin Config</a>
+      <a href="/security" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "security" %}bg-sky-700 text-white font-medium{% endif %}">Account Security</a>
+      <div class="pt-2 mt-2 border-t border-slate-800 text-xs text-slate-400 px-3">Documentation</div>
+      <a href="/manual" class="block px-3 py-1.5 rounded-md hover:bg-slate-800 {% if active_nav == "manual" %}bg-sky-700 text-white{% endif %}">User Manual</a>
+      <a href="/learn" class="block px-3 py-1.5 rounded-md hover:bg-slate-800 {% if active_nav == "learn" %}bg-sky-700 text-white{% endif %}">Training Portal</a>
+      <a href="/about" class="block px-3 py-1.5 rounded-md hover:bg-slate-800 {% if active_nav == "about" %}bg-sky-700 text-white{% endif %}">About FRAME &amp; AAEF</a>
+    </nav>
+
+    <div class="p-3 border-t border-slate-800 text-xs">
+      <div class="font-medium text-slate-200 truncate">{{ user_name }}</div>
+      <div class="text-slate-400 truncate">{{ user_role }}</div>
+      <button onclick="logout()" class="mt-2 w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 rounded text-slate-200 text-xs">Sign Out</button>
+    </div>
+  </aside>
+
+  <!-- Main Content -->
+  <div class="flex-1 flex flex-col min-w-0">
+    <header class="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between">
+      <h1 class="text-lg font-semibold text-slate-800">{% block page_title %}Aegis AI Governance{% endblock %}</h1>
+      <div class="flex items-center gap-3">
+        <a href="/api/board-pack/pdf" class="px-3 py-1.5 text-xs font-medium bg-sky-700 text-white rounded hover:bg-sky-800">Download Board Pack PDF</a>
+      </div>
+    </header>
+
+    <main class="flex-1 p-6 overflow-y-auto">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <script>
+    async function logout() {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      window.location.href = '/login';
+    }
+  </script>
+</body>
+</html>

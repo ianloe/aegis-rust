@@ -1,0 +1,315 @@
+use axum::{
+    Json,
+    extract::{Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use axum_extra::extract::CookieJar;
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    auth::session::{SESSION_COOKIE_NAME, require_api_session},
+    error::{AppError, AppResult},
+    models::{
+        BomComponentType, DataSensitivity, DataSourceType, EvalType, ExceptionStatus,
+        McpToolRiskTier,
+    },
+    rbac::Permission,
+    state::AppState,
+};
+
+pub async fn get_assurance(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsRead)).await?;
+
+    let bom: Vec<(String, String, String, String, String, Option<String>, bool)> = sqlx::query_as(
+        r#"SELECT id, "assetId", "componentType"::text, name, version, provider, "isApproved" FROM "AiBomComponent" ORDER BY "createdAt" DESC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let data_sources: Vec<(String, String, String, String, String, bool, Option<String>)> = sqlx::query_as(
+        r#"SELECT id, "assetId", "sourceName", "sourceType"::text, classification::text, "piiIncluded", "retentionPolicy" FROM "DataSourceLink" ORDER BY "createdAt" DESC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let evals: Vec<(String, String, String, String, f64, f64, bool, DateTime<Utc>)> = sqlx::query_as(
+        r#"SELECT id, "assetId", "suiteName", "evalType"::text, "passRate", threshold, passed, "evaluatedAt" FROM "EvalScorecard" ORDER BY "evaluatedAt" DESC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let exceptions: Vec<(String, Option<String>, String, String, String, DateTime<Utc>, String)> = sqlx::query_as(
+        r#"SELECT id, "assetId", title, "businessUnit", status::text, "expiresAt", "approvedBy" FROM "PolicyException" ORDER BY "expiresAt" ASC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let attestations: Vec<(String, String, String, String, String, String, bool, DateTime<Utc>)> = sqlx::query_as(
+        r#"SELECT id, "policyName", "policyVersion", "businessUnit", "attestedByName", "attestedByEmail", "trainingCompleted", "attestedAt" FROM "PolicyAttestation" ORDER BY "attestedAt" DESC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mcp_policies: Vec<(String, String, String, Vec<String>, String, bool, bool)> = sqlx::query_as(
+        r#"SELECT id, "assetId", "serverName", "allowedTools", "riskTier"::text, "requiresHitl", "isApproved" FROM "McpServerPolicy" ORDER BY "createdAt" DESC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let a2a_links: Vec<(String, String, String, Vec<String>, i32, bool, bool)> = sqlx::query_as(
+        r#"SELECT id, "sourceAssetId", "targetName", "allowedSkills", "maxHopDepth", "allowPiiSharing", "isApproved" FROM "A2aPeerLink" ORDER BY "createdAt" DESC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(json!({
+        "bom": bom.into_iter().map(|r| json!({
+            "id": r.0, "assetId": r.1, "componentType": r.2, "name": r.3, "version": r.4, "provider": r.5, "isApproved": r.6
+        })).collect::<Vec<_>>(),
+        "dataSources": data_sources.into_iter().map(|r| json!({
+            "id": r.0, "assetId": r.1, "sourceName": r.2, "sourceType": r.3, "classification": r.4, "piiIncluded": r.5, "retentionPolicy": r.6
+        })).collect::<Vec<_>>(),
+        "evals": evals.into_iter().map(|r| json!({
+            "id": r.0, "assetId": r.1, "suiteName": r.2, "evalType": r.3, "passRate": r.4, "threshold": r.5, "passed": r.6, "evaluatedAt": r.7
+        })).collect::<Vec<_>>(),
+        "exceptions": exceptions.into_iter().map(|r| json!({
+            "id": r.0, "assetId": r.1, "title": r.2, "businessUnit": r.3, "status": r.4, "expiresAt": r.5, "approvedBy": r.6
+        })).collect::<Vec<_>>(),
+        "attestations": attestations.into_iter().map(|r| json!({
+            "id": r.0, "policyName": r.1, "policyVersion": r.2, "businessUnit": r.3, "attestedByName": r.4, "attestedByEmail": r.5, "trainingCompleted": r.6, "attestedAt": r.7
+        })).collect::<Vec<_>>(),
+        "mcpPolicies": mcp_policies.into_iter().map(|r| json!({
+            "id": r.0, "assetId": r.1, "serverName": r.2, "allowedTools": r.3, "riskTier": r.4, "requiresHitl": r.5, "isApproved": r.6
+        })).collect::<Vec<_>>(),
+        "a2aLinks": a2a_links.into_iter().map(|r| json!({
+            "id": r.0, "sourceAssetId": r.1, "targetName": r.2, "allowedSkills": r.3, "maxHopDepth": r.4, "allowPiiSharing": r.5, "isApproved": r.6
+        })).collect::<Vec<_>>(),
+    }))
+    .into_response())
+}
+
+pub async fn post_assurance(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<Value>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+
+    let kind = body
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let id = uuid::Uuid::new_v4().to_string();
+
+    match kind {
+        "BOM" => {
+            let asset_id = body.get("assetId").and_then(|v| v.as_str()).unwrap_or("");
+            let ct = body
+                .get("componentType")
+                .and_then(|v| v.as_str())
+                .and_then(BomComponentType::from_str_opt)
+                .unwrap_or(BomComponentType::Model);
+            let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("Component");
+            sqlx::query(
+                r#"INSERT INTO "AiBomComponent" (id, "assetId", "componentType", name, version, provider, "isApproved", "createdAt", "updatedAt") VALUES ($1, $2, $3::"BomComponentType", $4, $5, $6, $7, NOW(), NOW())"#,
+            )
+            .bind(&id)
+            .bind(asset_id)
+            .bind(ct.as_str())
+            .bind(name)
+            .bind(body.get("version").and_then(|v| v.as_str()).unwrap_or("1.0"))
+            .bind(body.get("provider").and_then(|v| v.as_str()))
+            .bind(body.get("isApproved").and_then(|v| v.as_bool()).unwrap_or(true))
+            .execute(&state.pool)
+            .await?;
+        }
+        "DATA_SOURCE" => {
+            let asset_id = body.get("assetId").and_then(|v| v.as_str()).unwrap_or("");
+            let st = body
+                .get("sourceType")
+                .and_then(|v| v.as_str())
+                .and_then(DataSourceType::from_str_opt)
+                .unwrap_or(DataSourceType::VectorDb);
+            let cl = body
+                .get("classification")
+                .and_then(|v| v.as_str())
+                .and_then(DataSensitivity::from_str_opt)
+                .unwrap_or(DataSensitivity::Internal);
+            sqlx::query(
+                r#"INSERT INTO "DataSourceLink" (id, "assetId", "sourceName", "sourceType", classification, "piiIncluded", "retentionPolicy", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4::"DataSourceType", $5::"DataSensitivity", $6, $7, NOW(), NOW())"#,
+            )
+            .bind(&id)
+            .bind(asset_id)
+            .bind(body.get("sourceName").and_then(|v| v.as_str()).unwrap_or("Data Source"))
+            .bind(st.as_str())
+            .bind(cl.as_str())
+            .bind(body.get("piiIncluded").and_then(|v| v.as_bool()).unwrap_or(false))
+            .bind(body.get("retentionPolicy").and_then(|v| v.as_str()))
+            .execute(&state.pool)
+            .await?;
+        }
+        "EVAL" => {
+            let asset_id = body.get("assetId").and_then(|v| v.as_str()).unwrap_or("");
+            let et = body
+                .get("evalType")
+                .and_then(|v| v.as_str())
+                .and_then(EvalType::from_str_opt)
+                .unwrap_or(EvalType::RedTeam);
+            let pass_rate = body.get("passRate").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let threshold = body.get("threshold").and_then(|v| v.as_f64()).unwrap_or(85.0);
+            sqlx::query(
+                r#"INSERT INTO "EvalScorecard" (id, "assetId", "suiteName", "evalType", "passRate", threshold, passed, notes, "evaluatedAt", "createdAt") VALUES ($1, $2, $3, $4::"EvalType", $5, $6, $7, $8, NOW(), NOW())"#,
+            )
+            .bind(&id)
+            .bind(asset_id)
+            .bind(body.get("suiteName").and_then(|v| v.as_str()).unwrap_or("Eval Suite"))
+            .bind(et.as_str())
+            .bind(pass_rate)
+            .bind(threshold)
+            .bind(pass_rate >= threshold)
+            .bind(body.get("notes").and_then(|v| v.as_str()))
+            .execute(&state.pool)
+            .await?;
+        }
+        "EXCEPTION" => {
+            sqlx::query(
+                r#"INSERT INTO "PolicyException" (id, "assetId", title, "businessUnit", justification, "compensatingControls", status, "expiresAt", "approvedBy", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE', NOW() + INTERVAL '90 days', $7, NOW(), NOW())"#,
+            )
+            .bind(&id)
+            .bind(body.get("assetId").and_then(|v| v.as_str()))
+            .bind(body.get("title").and_then(|v| v.as_str()).unwrap_or("Policy Exception"))
+            .bind(body.get("businessUnit").and_then(|v| v.as_str()).unwrap_or("Enterprise"))
+            .bind(body.get("justification").and_then(|v| v.as_str()).unwrap_or(""))
+            .bind(body.get("compensatingControls").and_then(|v| v.as_str()).unwrap_or(""))
+            .bind(&session.name)
+            .execute(&state.pool)
+            .await?;
+        }
+        "ATTESTATION" => {
+            sqlx::query(
+                r#"INSERT INTO "PolicyAttestation" (id, "policyName", "policyVersion", "businessUnit", "attestedByName", "attestedByEmail", "trainingCompleted", "attestedAt") VALUES ($1, $2, $3, $4, $5, $6, true, NOW())"#,
+            )
+            .bind(&id)
+            .bind(body.get("policyName").and_then(|v| v.as_str()).unwrap_or("Acceptable AI Use Policy"))
+            .bind(body.get("policyVersion").and_then(|v| v.as_str()).unwrap_or("2026.1"))
+            .bind(body.get("businessUnit").and_then(|v| v.as_str()).unwrap_or("Enterprise"))
+            .bind(&session.name)
+            .bind(&session.email)
+            .execute(&state.pool)
+            .await?;
+        }
+        "MCP" => {
+            let asset_id = body.get("assetId").and_then(|v| v.as_str()).unwrap_or("");
+            let tier = body
+                .get("riskTier")
+                .and_then(|v| v.as_str())
+                .and_then(McpToolRiskTier::from_str_opt)
+                .unwrap_or(McpToolRiskTier::ReadOnly);
+            let tools: Vec<String> = body
+                .get("allowedTools")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(ToString::to_string)).collect())
+                .unwrap_or_default();
+            sqlx::query(
+                r#"INSERT INTO "McpServerPolicy" (id, "assetId", "serverName", "allowedTools", "riskTier", "requiresHitl", "isApproved", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5::"McpToolRiskTier", $6, $7, NOW(), NOW())"#,
+            )
+            .bind(&id)
+            .bind(asset_id)
+            .bind(body.get("serverName").and_then(|v| v.as_str()).unwrap_or("mcp-server"))
+            .bind(&tools)
+            .bind(tier.as_str())
+            .bind(body.get("requiresHitl").and_then(|v| v.as_bool()).unwrap_or(false))
+            .bind(body.get("isApproved").and_then(|v| v.as_bool()).unwrap_or(true))
+            .execute(&state.pool)
+            .await?;
+        }
+        "A2A" => {
+            let asset_id = body.get("sourceAssetId").and_then(|v| v.as_str()).unwrap_or("");
+            let skills: Vec<String> = body
+                .get("allowedSkills")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(ToString::to_string)).collect())
+                .unwrap_or_default();
+            sqlx::query(
+                r#"INSERT INTO "A2aPeerLink" (id, "sourceAssetId", "targetName", "allowedSkills", "maxHopDepth", "allowPiiSharing", "isApproved", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())"#,
+            )
+            .bind(&id)
+            .bind(asset_id)
+            .bind(body.get("targetName").and_then(|v| v.as_str()).unwrap_or("peer-agent"))
+            .bind(&skills)
+            .bind(body.get("maxHopDepth").and_then(|v| v.as_i64()).unwrap_or(2) as i32)
+            .bind(body.get("allowPiiSharing").and_then(|v| v.as_bool()).unwrap_or(false))
+            .bind(body.get("isApproved").and_then(|v| v.as_bool()).unwrap_or(true))
+            .execute(&state.pool)
+            .await?;
+        }
+        _ => return Err(AppError::BadRequest("Unknown assurance kind.".to_string())),
+    }
+
+    Ok((StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response())
+}
+
+pub async fn patch_assurance(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<Value>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+
+    let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+    let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+
+    if kind == "EXCEPTION" {
+        let st = body
+            .get("status")
+            .and_then(|v| v.as_str())
+            .and_then(ExceptionStatus::from_str_opt)
+            .unwrap_or(ExceptionStatus::Revoked);
+        sqlx::query(r#"UPDATE "PolicyException" SET status = $1::"ExceptionStatus", "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(st.as_str())
+            .bind(id)
+            .execute(&state.pool)
+            .await?;
+    }
+
+    Ok(Json(json!({ "ok": true })).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct DeleteAssuranceQuery {
+    pub kind: String,
+    pub id: String,
+}
+
+pub async fn delete_assurance(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<DeleteAssuranceQuery>,
+) -> AppResult<Response> {
+    let token = jar.get(SESSION_COOKIE_NAME).map(|c| c.value());
+    let _session = require_api_session(&state.pool, &state.config, token, Some(Permission::AssetsWrite)).await?;
+
+    let table = match q.kind.as_str() {
+        "BOM" => Some("AiBomComponent"),
+        "DATA_SOURCE" => Some("DataSourceLink"),
+        "EVAL" => Some("EvalScorecard"),
+        "EXCEPTION" => Some("PolicyException"),
+        "MCP" => Some("McpServerPolicy"),
+        "A2A" => Some("A2aPeerLink"),
+        _ => None,
+    };
+    let Some(tbl) = table else {
+        return Err(AppError::BadRequest("Invalid assurance kind.".to_string()));
+    };
+
+    let sql = format!(r#"DELETE FROM "{tbl}" WHERE id = $1"#);
+    sqlx::query(&sql).bind(&q.id).execute(&state.pool).await?;
+
+    Ok(Json(json!({ "ok": true })).into_response())
+}
