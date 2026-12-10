@@ -172,12 +172,8 @@ pub fn mask_secret_value(raw: Option<&str>) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.len() <= 10 {
+    if trimmed.len() <= 4 {
         return Some("****".to_string());
     }
-    Some(format!(
-        "{}...{}",
-        &trimmed[..6],
-        &trimmed[trimmed.len() - 4..]
-    ))
+    Some(format!("****{}", &trimmed[trimmed.len() - 4..]))
 }

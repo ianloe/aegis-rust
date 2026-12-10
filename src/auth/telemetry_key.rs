@@ -122,9 +122,9 @@ pub async fn authenticate_telemetry_or_session(
         if let Some(code) = asset_code
             && !is_asset_allowed_for_key(&allowed_asset_codes, code)
         {
-            return Err(AppError::Forbidden(format!(
-                "Telemetry API key is not scoped for asset \"{code}\"."
-            )));
+            return Err(AppError::Forbidden(
+                "Telemetry API key is not scoped for this asset.".to_string(),
+            ));
         }
 
         let source_ip = if cfg.trust_proxy {

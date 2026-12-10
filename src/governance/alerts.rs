@@ -96,9 +96,10 @@ pub async fn dispatch_alert(
         );
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(8))
+            .redirect(reqwest::redirect::Policy::none())
             .build();
         delivered = match client {
-            Ok(c) => c
+            Ok(c) => match c
                 .post(&url)
                 .json(&json!({
                     "chat_id": chat_id,
@@ -106,8 +107,18 @@ pub async fn dispatch_alert(
                 }))
                 .send()
                 .await
-                .map(|r| r.status().is_success())
-                .unwrap_or(false),
+            {
+                Ok(r) => r.status().is_success(),
+                Err(err) => {
+                    tracing::warn!(
+                        url = "https://api.telegram.org/bot****/sendMessage",
+                        is_timeout = err.is_timeout(),
+                        is_connect = err.is_connect(),
+                        "Telegram alert delivery failed"
+                    );
+                    false
+                }
+            },
             Err(_) => false,
         };
     }
