@@ -14,11 +14,18 @@ RUN arch=$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/') \
 RUN cargo build --release
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y ca-certificates libssl3 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r -g 10001 aegis \
+    && useradd -r -u 10001 -g aegis -d /app -s /sbin/nologin aegis
 WORKDIR /app
 COPY --from=builder /app/target/release/aegis-rust /usr/local/bin/aegis-rust
 COPY migrations ./migrations
 COPY seed-data ./seed-data
 COPY static ./static
+RUN mkdir -p /app/uploads && chown -R aegis:aegis /app/uploads
+USER aegis
 EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:3000/api/health || exit 1
 CMD ["aegis-rust"]

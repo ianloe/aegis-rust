@@ -43,6 +43,7 @@ pub async fn setup_test_app() -> Option<(Router, PgPool, AppConfig)> {
     Some((router, pool, cfg))
 }
 
+#[allow(dead_code)]
 pub async fn create_test_user(
     pool: &PgPool,
     cfg: &AppConfig,
