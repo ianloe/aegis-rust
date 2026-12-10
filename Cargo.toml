@@ -38,6 +38,7 @@ axum-extra = { version = "0.10", features = ["cookie"] }
 time = "0.3"
 bytes = "1"
 infer = "0.19"
+webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
 
 [dev-dependencies]
 http-body-util = "0.1"

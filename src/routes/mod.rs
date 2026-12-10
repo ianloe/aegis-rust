@@ -156,6 +156,18 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/auth/sso/callback", get(auth::sso_callback))
         .route("/api/auth/passkey/options", post(auth::passkey_options))
         .route("/api/auth/passkey/verify", post(auth::passkey_verify))
+        .route(
+            "/api/auth/passkey",
+            axum::routing::delete(auth::delete_passkey),
+        )
+        .route(
+            "/api/auth/passkey/login/options",
+            post(auth::passkey_login_options),
+        )
+        .route(
+            "/api/auth/passkey/login/verify",
+            post(auth::passkey_login_verify),
+        )
         // Assets
         .route(
             "/api/assets",

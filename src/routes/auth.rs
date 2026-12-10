@@ -15,6 +15,7 @@ use crate::{
     audit::{AuditInput, append_audit_in_tx, write_audit_log},
     auth::{
         mfa::{build_otpauth_uri, generate_totp_secret, verify_totp_code_with_step},
+        passkey::{build_webauthn, user_unique_id},
         password::{hash_password, verify_password},
         password_policy::validate_new_password,
         rate_limit::resolve_client_ip,
@@ -976,22 +977,494 @@ pub async fn sso_callback(State(_state): State<AppState>) -> Response {
         .into_response()
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasskeyRegisterVerifyBody {
+    pub challenge_token: String,
+    pub device_name: Option<String>,
+    pub credential: webauthn_rs::prelude::RegisterPublicKeyCredential,
+}
+
+#[derive(Deserialize)]
+pub struct DeletePasskeyQuery {
+    pub id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasskeyAuthVerifyBody {
+    pub challenge_token: String,
+    pub credential: webauthn_rs::prelude::PublicKeyCredential,
+}
+
 pub async fn passkey_options(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = extract_session_token(&jar);
-    let _session = require_api_session(&state.pool, &state.config, token, None).await?;
+    let session = require_api_session(&state.pool, &state.config, token, None).await?;
+
+    let sec_rate = state.rate_limiter.check(
+        &format!("security-action:{}", session.id),
+        20,
+        5 * 60 * 1000,
+    );
+    if !sec_rate.allowed {
+        return Err(AppError::RateLimited {
+            message: format!(
+                "Too many security actions. Try again in {}s.",
+                sec_rate.retry_after_seconds
+            ),
+            retry_after_seconds: sec_rate.retry_after_seconds,
+        });
+    }
+
+    let webauthn = build_webauthn(&state.config)?;
+    let existing_rows: Vec<(Option<serde_json::Value>,)> =
+        sqlx::query_as(r#"SELECT "passkeyJson" FROM "WebAuthnCredential" WHERE "userId" = $1"#)
+            .bind(&session.id)
+            .fetch_all(&state.pool)
+            .await?;
+
+    let exclude_credentials: Vec<webauthn_rs::prelude::CredentialID> = existing_rows
+        .into_iter()
+        .filter_map(|(v,)| v)
+        .filter_map(|v| serde_json::from_value::<webauthn_rs::prelude::Passkey>(v).ok())
+        .map(|pk| pk.cred_id().clone())
+        .collect();
+    let exclude_opt = if exclude_credentials.is_empty() {
+        None
+    } else {
+        Some(exclude_credentials)
+    };
+
+    let user_uid = user_unique_id(&session.id);
+    let (ccr, reg_state) = webauthn
+        .start_passkey_registration(user_uid, &session.email, &session.name, exclude_opt)
+        .map_err(|e| {
+            AppError::Internal(anyhow::anyhow!("WebAuthn registration start failed: {e}"))
+        })?;
+
+    let mut ch_bytes = [0u8; 24];
+    rand::thread_rng().fill_bytes(&mut ch_bytes);
+    let challenge_token = hex::encode(ch_bytes);
+    let state_json = serde_json::to_value(&reg_state)
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("Serialize registration state: {e}")))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO "AuthChallenge" (id, challenge, "userId", type, "stateJson", "expiresAt", "createdAt")
+        VALUES ($1, $2, $3, 'WEBAUTHN_REG', $4, $5, NOW())
+        "#,
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(&challenge_token)
+    .bind(&session.id)
+    .bind(&state_json)
+    .bind(Utc::now() + Duration::minutes(5))
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(json!({
+        "challengeToken": challenge_token,
+        "publicKey": ccr.public_key,
+    }))
+    .into_response())
+}
+
+pub async fn passkey_verify(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<PasskeyRegisterVerifyBody>,
+) -> AppResult<Response> {
+    let token = extract_session_token(&jar);
+    let session = require_api_session(&state.pool, &state.config, token, None).await?;
+
+    let sec_rate = state.rate_limiter.check(
+        &format!("security-action:{}", session.id),
+        20,
+        5 * 60 * 1000,
+    );
+    if !sec_rate.allowed {
+        return Err(AppError::RateLimited {
+            message: format!(
+                "Too many security actions. Try again in {}s.",
+                sec_rate.retry_after_seconds
+            ),
+            retry_after_seconds: sec_rate.retry_after_seconds,
+        });
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let consumed: Option<(Option<serde_json::Value>,)> = sqlx::query_as(
+        r#"
+        DELETE FROM "AuthChallenge"
+        WHERE challenge = $1 AND "userId" = $2 AND type = 'WEBAUTHN_REG' AND "expiresAt" > NOW()
+        RETURNING "stateJson"
+        "#,
+    )
+    .bind(body.challenge_token.trim())
+    .bind(&session.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((Some(state_json),)) = consumed else {
+        return Err(AppError::Unauthorized(
+            "Passkey registration challenge expired or invalid.".to_string(),
+        ));
+    };
+
+    let reg_state: webauthn_rs::prelude::PasskeyRegistration =
+        serde_json::from_value(state_json)
+            .map_err(|_| AppError::BadRequest("Invalid registration state.".to_string()))?;
+
+    let webauthn = build_webauthn(&state.config)?;
+    let passkey = webauthn
+        .finish_passkey_registration(&body.credential, &reg_state)
+        .map_err(|_| AppError::BadRequest("Passkey verification failed.".to_string()))?;
+
+    let cred_id_b64 = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        passkey.cred_id().as_ref(),
+    );
+    let passkey_json = serde_json::to_value(&passkey)
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("Serialize passkey: {e}")))?;
+
+    let device_name = body
+        .device_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(64).collect::<String>())
+        .unwrap_or_else(|| "Passkey".to_string());
+
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        r#"
+        INSERT INTO "WebAuthnCredential"
+          (id, "userId", "credentialId", "publicKeySpki", "passkeyJson", "deviceName", "createdAt")
+        VALUES ($1, $2, $3, 'WEBAUTHN_JSON', $4, $5, NOW())
+        "#,
+    )
+    .bind(&id)
+    .bind(&session.id)
+    .bind(&cred_id_b64)
+    .bind(&passkey_json)
+    .bind(&device_name)
+    .execute(&mut *tx)
+    .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "PASSKEY_REGISTERED".to_string(),
+            entity_type: "WEBAUTHN_CREDENTIAL".to_string(),
+            entity_id: id.clone(),
+            before_state: None,
+            after_state: Some(json!({ "deviceName": device_name })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+
     Ok((
-        StatusCode::NOT_IMPLEMENTED,
-        Json(json!({ "error": "Passkeys are not implemented." })),
+        StatusCode::CREATED,
+        Json(json!({ "ok": true, "id": id, "deviceName": device_name })),
     )
         .into_response())
 }
 
-pub async fn passkey_verify(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
+pub async fn delete_passkey(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<DeletePasskeyQuery>,
+) -> AppResult<Response> {
     let token = extract_session_token(&jar);
-    let _session = require_api_session(&state.pool, &state.config, token, None).await?;
-    Ok((
-        StatusCode::NOT_IMPLEMENTED,
-        Json(json!({ "error": "Passkeys are not implemented." })),
+    let session = require_api_session(&state.pool, &state.config, token, None).await?;
+
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String,)> = sqlx::query_as(
+        r#"SELECT "deviceName" FROM "WebAuthnCredential" WHERE id = $1 AND "userId" = $2 FOR UPDATE"#,
     )
-        .into_response())
+    .bind(&q.id)
+    .bind(&session.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((device_name,)) = before else {
+        return Err(AppError::NotFound("Passkey not found.".to_string()));
+    };
+
+    sqlx::query(r#"DELETE FROM "WebAuthnCredential" WHERE id = $1 AND "userId" = $2"#)
+        .bind(&q.id)
+        .bind(&session.id)
+        .execute(&mut *tx)
+        .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "PASSKEY_DELETED".to_string(),
+            entity_type: "WEBAUTHN_CREDENTIAL".to_string(),
+            entity_id: q.id,
+            before_state: Some(json!({ "deviceName": device_name })),
+            after_state: None,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(Json(json!({ "ok": true })).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasskeyLoginOptionsBody {
+    pub email: Option<String>,
+}
+
+pub async fn passkey_login_options(
+    State(state): State<AppState>,
+    peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    body: Option<Json<PasskeyLoginOptionsBody>>,
+) -> AppResult<Response> {
+    if let Some(ref ip_addr) = resolve_client_ip(&headers, peer.map(|c| c.0.0), &state.config) {
+        let rate = state
+            .rate_limiter
+            .check(&format!("passkey-login:{ip_addr}"), 20, 5 * 60 * 1000);
+        if !rate.allowed {
+            return Err(AppError::RateLimited {
+                message: format!(
+                    "Too many sign-in attempts. Try again in {}s.",
+                    rate.retry_after_seconds
+                ),
+                retry_after_seconds: rate.retry_after_seconds,
+            });
+        }
+    }
+
+    let email_filter = body
+        .and_then(|Json(b)| b.email)
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty());
+
+    let cred_rows: Vec<(Option<serde_json::Value>,)> = if let Some(ref email) = email_filter {
+        sqlx::query_as(
+            r#"
+            SELECT w."passkeyJson"
+            FROM "WebAuthnCredential" w
+            JOIN "User" u ON u.id = w."userId"
+            WHERE LOWER(u.email) = $1 AND u."isActive" = true AND w."passkeyJson" IS NOT NULL
+            "#,
+        )
+        .bind(email)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
+            SELECT w."passkeyJson"
+            FROM "WebAuthnCredential" w
+            JOIN "User" u ON u.id = w."userId"
+            WHERE u."isActive" = true AND w."passkeyJson" IS NOT NULL
+            LIMIT 200
+            "#,
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
+
+    let passkeys: Vec<webauthn_rs::prelude::Passkey> = cred_rows
+        .into_iter()
+        .filter_map(|(v,)| v)
+        .filter_map(|v| serde_json::from_value::<webauthn_rs::prelude::Passkey>(v).ok())
+        .collect();
+
+    if passkeys.is_empty() {
+        return Err(AppError::BadRequest(
+            "No passkeys are registered for sign-in.".to_string(),
+        ));
+    }
+
+    let webauthn = build_webauthn(&state.config)?;
+    let (rcr, auth_state) = webauthn
+        .start_passkey_authentication(&passkeys)
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("WebAuthn auth start failed: {e}")))?;
+
+    let mut ch_bytes = [0u8; 24];
+    rand::thread_rng().fill_bytes(&mut ch_bytes);
+    let challenge_token = hex::encode(ch_bytes);
+    let state_json = serde_json::to_value(&auth_state)
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("Serialize auth state: {e}")))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO "AuthChallenge" (id, challenge, "userId", type, "stateJson", "expiresAt", "createdAt")
+        VALUES ($1, $2, NULL, 'WEBAUTHN_AUTH', $3, $4, NOW())
+        "#,
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(&challenge_token)
+    .bind(&state_json)
+    .bind(Utc::now() + Duration::minutes(5))
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(json!({
+        "challengeToken": challenge_token,
+        "publicKey": rcr.public_key,
+    }))
+    .into_response())
+}
+
+pub async fn passkey_login_verify(
+    State(state): State<AppState>,
+    peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Json(body): Json<PasskeyAuthVerifyBody>,
+) -> AppResult<Response> {
+    let ip = resolve_client_ip(&headers, peer.map(|c| c.0.0), &state.config);
+    if let Some(ref ip_addr) = ip {
+        let rate = state
+            .rate_limiter
+            .check(&format!("passkey-login:{ip_addr}"), 20, 5 * 60 * 1000);
+        if !rate.allowed {
+            return Err(AppError::RateLimited {
+                message: format!(
+                    "Too many sign-in attempts. Try again in {}s.",
+                    rate.retry_after_seconds
+                ),
+                retry_after_seconds: rate.retry_after_seconds,
+            });
+        }
+    }
+
+    let consumed: Option<(Option<serde_json::Value>,)> = sqlx::query_as(
+        r#"
+        DELETE FROM "AuthChallenge"
+        WHERE challenge = $1 AND type = 'WEBAUTHN_AUTH' AND "expiresAt" > NOW()
+        RETURNING "stateJson"
+        "#,
+    )
+    .bind(body.challenge_token.trim())
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let Some((Some(state_json),)) = consumed else {
+        return Err(AppError::Unauthorized(
+            "Passkey challenge expired or invalid.".to_string(),
+        ));
+    };
+
+    let auth_state: webauthn_rs::prelude::PasskeyAuthentication =
+        serde_json::from_value(state_json)
+            .map_err(|_| AppError::Unauthorized("Invalid authentication state.".to_string()))?;
+
+    let cred_id_b64 = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        body.credential.raw_id.as_ref(),
+    );
+
+    let row: Option<(
+        String,
+        Option<serde_json::Value>,
+        String,
+        String,
+        String,
+        bool,
+        Option<String>,
+        i32,
+        String,
+        bool,
+    )> = sqlx::query_as(
+        r#"
+        SELECT w.id, w."passkeyJson", u.id, u.email, u.name, u."isActive",
+               u."businessUnitId", u."sessionVersion", r.code::text, u."mustChangePassword"
+        FROM "WebAuthnCredential" w
+        JOIN "User" u ON u.id = w."userId"
+        JOIN "Role" r ON r.id = u."roleId"
+        WHERE w."credentialId" = $1
+        "#,
+    )
+    .bind(&cred_id_b64)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let Some((
+        cred_row_id,
+        Some(pk_json),
+        user_id,
+        email,
+        name,
+        is_active,
+        bu_id,
+        sess_ver,
+        role_str,
+        must_change_password,
+    )) = row
+    else {
+        return Err(AppError::Unauthorized(
+            "Passkey not recognised.".to_string(),
+        ));
+    };
+
+    if !is_active {
+        return Err(AppError::Unauthorized("Account is disabled.".to_string()));
+    }
+
+    let mut passkey: webauthn_rs::prelude::Passkey = serde_json::from_value(pk_json)
+        .map_err(|_| AppError::Unauthorized("Invalid stored passkey.".to_string()))?;
+
+    let webauthn = build_webauthn(&state.config)?;
+    let auth_result = webauthn
+        .finish_passkey_authentication(&body.credential, &auth_state)
+        .map_err(|_| AppError::Unauthorized("Passkey verification failed.".to_string()))?;
+
+    passkey.update_credential(&auth_result);
+    let updated_pk_json = serde_json::to_value(&passkey)
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("Serialize passkey: {e}")))?;
+
+    sqlx::query(
+        r#"UPDATE "WebAuthnCredential" SET "passkeyJson" = $1, "lastUsedAt" = NOW() WHERE id = $2"#,
+    )
+    .bind(&updated_pk_json)
+    .bind(&cred_row_id)
+    .execute(&state.pool)
+    .await?;
+
+    let role = RoleCode::from_str_opt(&role_str).unwrap_or(RoleCode::Executive);
+    let session_user = SessionUser {
+        id: user_id.clone(),
+        email: email.clone(),
+        name,
+        role,
+        business_unit_id: bu_id,
+        session_version: sess_ver,
+        must_change_password,
+    };
+
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok());
+    let cookie =
+        create_session_cookie(&state.pool, &state.config, &session_user, ua, ip.as_deref()).await?;
+
+    write_audit_log(
+        &state.pool,
+        AuditInput {
+            actor_id: Some(user_id.clone()),
+            actor_email: email,
+            action: "LOGIN_PASSKEY".to_string(),
+            entity_type: "USER".to_string(),
+            entity_id: user_id,
+            before_state: None,
+            after_state: Some(json!({ "role": role, "credentialId": cred_row_id })),
+        },
+    )
+    .await?;
+
+    Ok((jar.add(cookie), Json(json!({ "user": session_user }))).into_response())
 }
