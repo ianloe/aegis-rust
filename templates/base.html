@@ -14,31 +14,35 @@
       <img src="/static/aegis-logo.png" alt="Aegis" class="h-8 w-auto rounded bg-white p-0.5" />
       <div>
         <div class="font-bold text-sm tracking-wide">AEGIS</div>
-        <div class="text-[11px] text-slate-400">FRAME &amp; AAEF (Rust)</div>
+        <div class="text-[11px] text-slate-400">FRAME &amp; AAEF</div>
       </div>
     </div>
 
     <nav class="flex-1 overflow-y-auto p-3 space-y-1 text-sm">
       <a href="/" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "dashboard" %}bg-sky-700 text-white font-medium{% endif %}">Executive Dashboard</a>
+      <a href="/queue" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "queue" %}bg-sky-700 text-white font-medium{% endif %}">My Governance Queue</a>
       <a href="/assets" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "assets" %}bg-sky-700 text-white font-medium{% endif %}">AI Asset Register</a>
-      <a href="/frame" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "frame" %}bg-sky-700 text-white font-medium{% endif %}">FRAME &amp; Authority</a>
+      <a href="/shadow-ai" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "shadow-ai" %}bg-sky-700 text-white font-medium{% endif %}">Shadow AI</a>
+      <a href="/frame" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "frame" %}bg-sky-700 text-white font-medium{% endif %}">FRAME Governance</a>
       <a href="/aaef" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "aaef" %}bg-sky-700 text-white font-medium{% endif %}">AAEF Appraisals</a>
-      <a href="/risks" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "risks" %}bg-sky-700 text-white font-medium{% endif %}">Risks &amp; Incidents</a>
-      <a href="/compliance" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "compliance" %}bg-sky-700 text-white font-medium{% endif %}">Compliance Crosswalk</a>
-      <a href="/roi" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "roi" %}bg-sky-700 text-white font-medium{% endif %}">Value &amp; ROI</a>
-      <a href="/assurance" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "assurance" %}bg-sky-700 text-white font-medium{% endif %}">Enterprise Assurance</a>
-      <a href="/shadow-ai" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "shadow-ai" %}bg-sky-700 text-white font-medium{% endif %}">Shadow AI Discovery</a>
-      <a href="/queue" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "queue" %}bg-sky-700 text-white font-medium{% endif %}">Stage-Gate Queue</a>
-      <a href="/vendors" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "vendors" %}bg-sky-700 text-white font-medium{% endif %}">Vendors</a>
-      <a href="/evidence" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "evidence" %}bg-sky-700 text-white font-medium{% endif %}">Evidence Vault</a>
-      <a href="/integrations" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "integrations" %}bg-sky-700 text-white font-medium{% endif %}">Integrations &amp; Alerts</a>
+      <a href="/risks" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "risks" %}bg-sky-700 text-white font-medium{% endif %}">Risk &amp; Controls</a>
+      <a href="/assurance" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "assurance" %}bg-sky-700 text-white font-medium{% endif %}">Assurance &amp; AI-BOM</a>
+      <a href="/compliance" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "compliance" %}bg-sky-700 text-white font-medium{% endif %}">Regulatory Readiness</a>
+      <a href="/vendors" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "vendors" %}bg-sky-700 text-white font-medium{% endif %}">Vendor Due Diligence</a>
+      <a href="/roi" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "roi" %}bg-sky-700 text-white font-medium{% endif %}">ROI &amp; Value</a>
+      <a href="/evidence" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "evidence" %}bg-sky-700 text-white font-medium{% endif %}">Evidence &amp; Actions</a>
+      {% if user_role == "ADMIN" || user_role == "GOVERNANCE_OFFICE" || user_role == "AUDITOR" %}
       <a href="/audit" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "audit" %}bg-sky-700 text-white font-medium{% endif %}">Audit Log</a>
+      {% endif %}
+      {% if user_role == "ADMIN" || user_role == "GOVERNANCE_OFFICE" %}
+      <a href="/integrations" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "integrations" %}bg-sky-700 text-white font-medium{% endif %}">API &amp; Integrations</a>
       <a href="/admin" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "admin" %}bg-sky-700 text-white font-medium{% endif %}">Admin Config</a>
-      <a href="/security" class="block px-3 py-2 rounded-md hover:bg-slate-800 {% if active_nav == "security" %}bg-sky-700 text-white font-medium{% endif %}">Account Security</a>
-      <div class="pt-2 mt-2 border-t border-slate-800 text-xs text-slate-400 px-3">Documentation</div>
+      {% endif %}
+      <div class="pt-2 mt-2 border-t border-slate-800 text-xs text-slate-400 px-3">Documentation &amp; Account</div>
       <a href="/manual" class="block px-3 py-1.5 rounded-md hover:bg-slate-800 {% if active_nav == "manual" %}bg-sky-700 text-white{% endif %}">User Manual</a>
       <a href="/learn" class="block px-3 py-1.5 rounded-md hover:bg-slate-800 {% if active_nav == "learn" %}bg-sky-700 text-white{% endif %}">Training Portal</a>
-      <a href="/about" class="block px-3 py-1.5 rounded-md hover:bg-slate-800 {% if active_nav == "about" %}bg-sky-700 text-white{% endif %}">About FRAME &amp; AAEF</a>
+      <a href="/security" class="block px-3 py-1.5 rounded-md hover:bg-slate-800 {% if active_nav == "security" %}bg-sky-700 text-white{% endif %}">Account Security</a>
+      <a href="/about" class="block px-3 py-1.5 rounded-md hover:bg-slate-800 {% if active_nav == "about" %}bg-sky-700 text-white{% endif %}">About &amp; Frameworks</a>
     </nav>
 
     <div class="p-3 border-t border-slate-800 text-xs">
