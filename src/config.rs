@@ -12,6 +12,7 @@ pub struct AppConfig {
     pub app_origin: String,
     pub webauthn_rp_id: String,
     pub trust_proxy: bool,
+    pub trusted_proxy_hops: usize,
     pub allow_insecure_http: bool,
     pub allow_local_webhooks: bool,
     pub seed_demo_data: bool,
@@ -43,15 +44,19 @@ impl AppConfig {
             .unwrap_or(false);
         let is_production = !dev_mode;
 
-        let database_url = env::var("DATABASE_URL")
-            .unwrap_or_else(|_| "postgresql://aegisx:aegisx@localhost:5432/aegisx_governance".to_string());
+        let database_url = env::var("DATABASE_URL").unwrap_or_else(|_| {
+            "postgresql://aegisx:aegisx@localhost:5432/aegisx_governance".to_string()
+        });
 
         let bind_addr = env::var("BIND_ADDR").unwrap_or_else(|_| {
             let port = env::var("PORT").unwrap_or_else(|_| "3000".to_string());
             format!("127.0.0.1:{port}")
         });
 
-        let session_secret_raw = env::var("SESSION_SECRET").unwrap_or_default().trim().to_string();
+        let session_secret_raw = env::var("SESSION_SECRET")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let resolved_session_secret = if is_valid_secret(&session_secret_raw) {
             session_secret_raw
         } else if is_production {
@@ -65,7 +70,10 @@ impl AppConfig {
             generate_random_hex_secret()
         };
 
-        let enc_key_raw = env::var("ENCRYPTION_KEY").unwrap_or_default().trim().to_string();
+        let enc_key_raw = env::var("ENCRYPTION_KEY")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let resolved_enc_key = if is_valid_secret(&enc_key_raw) {
             enc_key_raw
         } else if is_production {
@@ -102,7 +110,14 @@ impl AppConfig {
             app_origin: env::var("APP_ORIGIN")
                 .unwrap_or_else(|_| "http://localhost:3000".to_string()),
             webauthn_rp_id: env::var("WEBAUTHN_RP_ID").unwrap_or_else(|_| "localhost".to_string()),
-            trust_proxy: env::var("TRUST_PROXY").map(|v| v == "true").unwrap_or(false),
+            trust_proxy: env::var("TRUST_PROXY")
+                .map(|v| v == "true")
+                .unwrap_or(false),
+            trusted_proxy_hops: env::var("TRUSTED_PROXY_HOPS")
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .filter(|&n| n >= 1)
+                .unwrap_or(1),
             allow_insecure_http: env::var("ALLOW_INSECURE_HTTP")
                 .map(|v| v == "true")
                 .unwrap_or(false),
@@ -119,7 +134,9 @@ impl AppConfig {
                 .filter(|s| !s.is_empty()),
             upload_dir: env::var("UPLOAD_DIR").unwrap_or_else(|_| "./uploads".to_string()),
             is_production,
-            sso_enabled: env::var("SSO_ENABLED").map(|v| v == "true").unwrap_or(false),
+            sso_enabled: env::var("SSO_ENABLED")
+                .map(|v| v == "true")
+                .unwrap_or(false),
             sso_provider_name: env::var("SSO_PROVIDER_NAME")
                 .unwrap_or_else(|_| "Enterprise SSO (OIDC)".to_string()),
             sso_issuer_url: env::var("SSO_ISSUER_URL")

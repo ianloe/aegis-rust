@@ -1,6 +1,6 @@
 use axum::{
     Json,
-    extract::{Query, State},
+    extract::{ConnectInfo, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
@@ -9,13 +9,14 @@ use chrono::{Duration, Utc};
 use rand::RngCore;
 use serde::Deserialize;
 use serde_json::json;
+use std::net::SocketAddr;
 
 use crate::{
     audit::{AuditInput, append_audit_in_tx, write_audit_log},
     auth::{
         mfa::{build_otpauth_uri, generate_totp_secret, verify_totp_code_with_step},
         password::{hash_password, verify_password},
-        rate_limit::get_client_ip,
+        rate_limit::resolve_client_ip,
         session::{
             SessionUser, build_clear_session_cookie_for, create_session_cookie,
             extract_session_token, require_api_session, resolve_session_from_token,
@@ -23,6 +24,7 @@ use crate::{
         },
     },
     error::{AppError, AppResult},
+    governance::alerts::{DispatchAlertInput, dispatch_alert},
     models::RoleCode,
     security::secret_crypto::{decrypt_secret, encrypt_secret},
     state::AppState,
@@ -47,11 +49,12 @@ pub enum LoginRequest {
 
 pub async fn login(
     State(state): State<AppState>,
+    peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     jar: CookieJar,
     headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
 ) -> AppResult<Response> {
-    let ip = get_client_ip(&headers, state.config.trust_proxy);
+    let ip = resolve_client_ip(&headers, peer.map(|c| c.0.0), &state.config);
     if let Some(ref ip_addr) = ip {
         let rate = state
             .rate_limiter
@@ -247,18 +250,6 @@ pub async fn login(
                     });
                 }
             }
-            let email_peek = state
-                .rate_limiter
-                .peek(&format!("login-fail:{normalized_email}"), 25);
-            if !email_peek.allowed {
-                return Err(AppError::RateLimited {
-                    message: format!(
-                        "Too many failed sign-in attempts for this account. Try again in {}s.",
-                        email_peek.retry_after_seconds
-                    ),
-                    retry_after_seconds: email_peek.retry_after_seconds,
-                });
-            }
 
             let user_row: Option<(
                 String,
@@ -317,27 +308,47 @@ pub async fn login(
                 )
                 .await?;
                 if let Some(ref ip_addr) = ip {
-                    state.rate_limiter.check(
+                    let ip_email_rate = state.rate_limiter.check(
                         &format!("login-fail:{normalized_email}:{ip_addr}"),
                         10,
                         15 * 60 * 1000,
                     );
+                    if !ip_email_rate.allowed {
+                        return Err(AppError::RateLimited {
+                            message: format!(
+                                "Too many failed sign-in attempts for this account from your address. Try again in {}s.",
+                                ip_email_rate.retry_after_seconds
+                            ),
+                            retry_after_seconds: ip_email_rate.retry_after_seconds,
+                        });
+                    }
                 }
-                let fail_rate = state.rate_limiter.check(
-                    &format!("login-fail:{normalized_email}"),
-                    25,
+                let email_failures = state.rate_limiter.record_hit(
+                    &format!("login-fail-delay:{normalized_email}"),
                     15 * 60 * 1000,
                 );
-                if !fail_rate.allowed {
-                    return Err(AppError::RateLimited {
-                        message: format!(
-                            "Too many failed sign-in attempts for this account. Try again in {}s.",
-                            fail_rate.retry_after_seconds
-                        ),
-                        retry_after_seconds: fail_rate.retry_after_seconds,
-                    });
+                if email_failures == 10 {
+                    let _ = dispatch_alert(
+                        &state.pool,
+                        &state.config,
+                        DispatchAlertInput {
+                            event_type: "ACCOUNT_BRUTE_FORCE".to_string(),
+                            title: format!("Repeated failed sign-ins for {normalized_email}"),
+                            message: format!(
+                                "Account {normalized_email} has experienced 10 failed sign-in attempts in 15 minutes."
+                            ),
+                            severity: "HIGH".to_string(),
+                            entity_type: Some("USER".to_string()),
+                            entity_id: Some(normalized_email.clone()),
+                        },
+                    )
+                    .await;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                // Progressive exponential delay capped at 30s (300ms * 2^(failures-1)).
+                let delay_ms = (300u64
+                    .saturating_mul(1u64 << email_failures.saturating_sub(1).min(7)))
+                .min(30_000);
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
                 return Err(AppError::Unauthorized(
                     "Invalid email or password.".to_string(),
                 ));
@@ -472,6 +483,21 @@ pub async fn get_security(State(state): State<AppState>, jar: CookieJar) -> AppR
     let token = extract_session_token(&jar);
     let session = require_api_session(&state.pool, &state.config, token, None).await?;
 
+    let sec_rate = state.rate_limiter.check(
+        &format!("security-action:{}", session.id),
+        20,
+        5 * 60 * 1000,
+    );
+    if !sec_rate.allowed {
+        return Err(AppError::RateLimited {
+            message: format!(
+                "Too many security actions. Try again in {}s.",
+                sec_rate.retry_after_seconds
+            ),
+            retry_after_seconds: sec_rate.retry_after_seconds,
+        });
+    }
+
     let row: (bool,) = sqlx::query_as(r#"SELECT "mfaEnabled" FROM "User" WHERE id = $1"#)
         .bind(&session.id)
         .fetch_one(&state.pool)
@@ -520,6 +546,21 @@ pub async fn post_security(
 ) -> AppResult<Response> {
     let token = extract_session_token(&jar);
     let session = require_api_session(&state.pool, &state.config, token, None).await?;
+
+    let sec_rate = state.rate_limiter.check(
+        &format!("security-action:{}", session.id),
+        20,
+        5 * 60 * 1000,
+    );
+    if !sec_rate.allowed {
+        return Err(AppError::RateLimited {
+            message: format!(
+                "Too many security actions. Try again in {}s.",
+                sec_rate.retry_after_seconds
+            ),
+            retry_after_seconds: sec_rate.retry_after_seconds,
+        });
+    }
 
     match body.action.as_str() {
         "setup_mfa" => {
@@ -820,6 +861,21 @@ pub async fn list_sessions(State(state): State<AppState>, jar: CookieJar) -> App
     let token = extract_session_token(&jar);
     let session = require_api_session(&state.pool, &state.config, token, None).await?;
 
+    let sec_rate = state.rate_limiter.check(
+        &format!("security-action:{}", session.id),
+        20,
+        5 * 60 * 1000,
+    );
+    if !sec_rate.allowed {
+        return Err(AppError::RateLimited {
+            message: format!(
+                "Too many security actions. Try again in {}s.",
+                sec_rate.retry_after_seconds
+            ),
+            retry_after_seconds: sec_rate.retry_after_seconds,
+        });
+    }
+
     let rows: Vec<(
         String,
         chrono::DateTime<Utc>,
@@ -868,6 +924,21 @@ pub async fn revoke_sessions(
 ) -> AppResult<Response> {
     let token = extract_session_token(&jar);
     let session = require_api_session(&state.pool, &state.config, token, None).await?;
+
+    let sec_rate = state.rate_limiter.check(
+        &format!("security-action:{}", session.id),
+        20,
+        5 * 60 * 1000,
+    );
+    if !sec_rate.allowed {
+        return Err(AppError::RateLimited {
+            message: format!(
+                "Too many security actions. Try again in {}s.",
+                sec_rate.retry_after_seconds
+            ),
+            retry_after_seconds: sec_rate.retry_after_seconds,
+        });
+    }
 
     if let Some(ref sid) = q.id {
         sqlx::query(
