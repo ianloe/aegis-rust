@@ -615,9 +615,25 @@ pub async fn post_security(
             tx.commit().await?;
 
             let otpauth_uri = build_otpauth_uri(&session.email, &secret, "Aegis");
+            let qr_data_url = qrcode::QrCode::new(otpauth_uri.as_bytes())
+                .ok()
+                .map(|code| {
+                    let svg = code
+                        .render::<qrcode::render::svg::Color<'_>>()
+                        .min_dimensions(180, 180)
+                        .build();
+                    format!(
+                        "data:image/svg+xml;base64,{}",
+                        base64::Engine::encode(
+                            &base64::engine::general_purpose::STANDARD,
+                            svg.as_bytes(),
+                        )
+                    )
+                });
             Ok(Json(json!({
                 "secret": secret,
-                "otpauthUri": otpauth_uri
+                "otpauthUri": otpauth_uri,
+                "qrDataUrl": qr_data_url,
             }))
             .into_response())
         }

@@ -39,6 +39,7 @@ time = "0.3"
 bytes = "1"
 infer = "0.19"
 webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [dev-dependencies]
 http-body-util = "0.1"

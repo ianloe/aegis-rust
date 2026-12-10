@@ -110,6 +110,11 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       const data = await res.json();
       if (res.ok) {
+        const qrImg = document.getElementById('mfaQrImg');
+        if (qrImg && data.qrDataUrl) {
+          qrImg.src = data.qrDataUrl;
+          qrImg.classList.remove('hidden');
+        }
         text(document.getElementById('mfaSecret'), data.secret);
         text(document.getElementById('mfaUri'), data.otpauthUri);
         document.getElementById('mfaSetupPanel').classList.remove('hidden');

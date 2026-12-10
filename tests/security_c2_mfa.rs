@@ -64,6 +64,12 @@ async fn test_c2_mfa_reset_and_disable_requires_password_and_totp_and_audits() {
         .to_bytes();
     let setup_json: Value = serde_json::from_slice(&body_bytes).unwrap();
     let secret = setup_json["secret"].as_str().unwrap().to_string();
+    assert!(
+        setup_json["qrDataUrl"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("data:image/svg+xml;base64,")
+    );
 
     // 3. verify_mfa enables MFA and writes MFA_ENABLED audit
     let code = generate_totp_code(&secret, Utc::now().timestamp_millis(), 30);

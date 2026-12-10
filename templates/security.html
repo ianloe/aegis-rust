@@ -21,6 +21,7 @@
         <button id="startMfaSetupBtn" type="button" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">Set Up Authenticator App</button>
       </div>
       <div id="mfaSetupPanel" class="hidden p-4 bg-slate-50 border border-slate-200 rounded-md space-y-3 text-xs">
+        <img id="mfaQrImg" alt="Authenticator QR Code" class="hidden w-44 h-44 bg-white p-2 rounded border border-slate-200" />
         <div>Manual Secret: <code id="mfaSecret" class="font-mono font-bold text-slate-900 select-all"></code></div>
         <div class="truncate">URI: <code id="mfaUri" class="font-mono text-slate-600"></code></div>
         <form id="verifyMfaForm" class="flex gap-2">
