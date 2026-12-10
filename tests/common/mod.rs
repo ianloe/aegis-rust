@@ -17,22 +17,96 @@ use std::sync::Arc;
 
 pub async fn setup_test_app() -> Option<(Router, PgPool, AppConfig)> {
     let _ = dotenvy::dotenv();
-    let db_url = std::env::var("TEST_DATABASE_URL")
-        .or_else(|_| std::env::var("DATABASE_URL"))
-        .ok()?;
+    let require_db = std::env::var("AEGIS_REQUIRE_DB_TESTS")
+        .map(|v| v == "true")
+        .unwrap_or(false);
 
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
+    let db_url = match std::env::var("TEST_DATABASE_URL").or_else(|_| std::env::var("DATABASE_URL"))
+    {
+        Ok(url) if !url.trim().is_empty() => url,
+        _ => {
+            if require_db {
+                panic!(
+                    "AEGIS_REQUIRE_DB_TESTS=true but TEST_DATABASE_URL / DATABASE_URL is not set"
+                );
+            }
+            return None;
+        }
+    };
+
+    let admin_pool = match PgPoolOptions::new()
+        .max_connections(2)
         .connect(&db_url)
         .await
-        .ok()?;
+    {
+        Ok(p) => p,
+        Err(e) => {
+            if require_db {
+                panic!("Failed to connect to test PostgreSQL: {e}");
+            }
+            return None;
+        }
+    };
 
-    sqlx::migrate!("./migrations").run(&pool).await.ok()?;
-    let mut cfg = AppConfig::from_env().ok()?;
+    let schema_name = format!("test_{}", uuid::Uuid::new_v4().simple());
+    if let Err(e) = sqlx::query(&format!(r#"CREATE SCHEMA IF NOT EXISTS "{schema_name}""#))
+        .execute(&admin_pool)
+        .await
+    {
+        if require_db {
+            panic!("Failed to create isolated test schema {schema_name}: {e}");
+        }
+        return None;
+    }
+    admin_pool.close().await;
+
+    let schema_for_hook = schema_name.clone();
+    let pool = match PgPoolOptions::new()
+        .max_connections(5)
+        .after_connect(move |conn, _meta| {
+            let s = schema_for_hook.clone();
+            Box::pin(async move {
+                sqlx::Executor::execute(conn, format!(r#"SET search_path TO "{s}""#).as_str())
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect(&db_url)
+        .await
+    {
+        Ok(p) => p,
+        Err(e) => {
+            if require_db {
+                panic!("Failed to connect isolated test pool: {e}");
+            }
+            return None;
+        }
+    };
+
+    if let Err(e) = sqlx::migrate!("./migrations").run(&pool).await {
+        if require_db {
+            panic!("Failed to run migrations in {schema_name}: {e}");
+        }
+        return None;
+    }
+    let mut cfg = match AppConfig::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            if require_db {
+                panic!("AppConfig::from_env failed in test setup: {e}");
+            }
+            return None;
+        }
+    };
     cfg.session_secret = "test_session_secret_at_least_32_characters_long_12345".to_string();
     cfg.encryption_key = "test_encryption_key_at_least_32_characters_long_67890".to_string();
     cfg.allow_insecure_http = true;
-    seed_reference_config(&pool, &cfg).await.ok()?;
+    if let Err(e) = seed_reference_config(&pool, &cfg).await {
+        if require_db {
+            panic!("seed_reference_config failed in {schema_name}: {e}");
+        }
+        return None;
+    }
 
     let state = AppState {
         pool: pool.clone(),

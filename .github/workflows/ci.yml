@@ -11,6 +11,25 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: aegisx
+          POSTGRES_PASSWORD: aegisx_ci_password
+          POSTGRES_DB: aegisx_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aegisx -d aegisx_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://aegisx:aegisx_ci_password@127.0.0.1:5432/aegisx_test
+      TEST_DATABASE_URL: postgresql://aegisx:aegisx_ci_password@127.0.0.1:5432/aegisx_test
+      AEGIS_REQUIRE_DB_TESTS: "true"
+      AEGIS_DEV_MODE: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -18,7 +37,7 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo test --no-fail-fast
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
