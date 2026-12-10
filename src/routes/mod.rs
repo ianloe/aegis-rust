@@ -13,13 +13,93 @@ pub mod roi_and_pdf;
 pub mod telemetry;
 
 use axum::{
-    Router,
-    http::{HeaderValue, header},
+    Json, Router,
+    body::Body,
+    extract::{Request, State},
+    http::{HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
+use serde_json::json;
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer, trace::TraceLayer};
+use url::Url;
 
+use crate::auth::session::SESSION_COOKIE_NAME;
 use crate::state::AppState;
+
+fn origin_matches(candidate: &str, expected: &str) -> bool {
+    let Ok(cand_url) = Url::parse(candidate) else {
+        return false;
+    };
+    let Ok(exp_url) = Url::parse(expected) else {
+        return false;
+    };
+    cand_url.scheme() == exp_url.scheme()
+        && cand_url.host_str() == exp_url.host_str()
+        && cand_url.port_or_known_default() == exp_url.port_or_known_default()
+}
+
+async fn security_and_csrf_middleware(
+    State(state): State<AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+
+    if method != Method::GET && method != Method::HEAD {
+        let has_bearer = req
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("Bearer "));
+
+        let has_session_cookie = req
+            .headers()
+            .get(header::COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| {
+                v.split(';').any(|c| {
+                    let name = c.trim().split('=').next().unwrap_or("");
+                    name == SESSION_COOKIE_NAME || name == "__Host-aegisx_session"
+                })
+            });
+
+        if !has_bearer && has_session_cookie {
+            let candidate = req
+                .headers()
+                .get(header::ORIGIN)
+                .and_then(|v| v.to_str().ok())
+                .or_else(|| {
+                    req.headers()
+                        .get(header::REFERER)
+                        .and_then(|v| v.to_str().ok())
+                });
+            let ok = candidate.is_some_and(|c| origin_matches(c, &state.config.app_origin));
+            if !ok {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({ "error": "CSRF origin check failed." })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    if path.starts_with("/api/") && !headers.contains_key(header::CACHE_CONTROL) {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    if state.config.is_production && !state.config.allow_insecure_http {
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
+    }
+    resp
+}
 
 pub fn build_router(state: AppState) -> Router {
     Router::new()
@@ -217,6 +297,24 @@ pub fn build_router(state: AppState) -> Router {
         .route("/about", get(pages::about_page))
         // Static files
         .nest_service("/static", ServeDir::new("static"))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_and_csrf_middleware,
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
+            ),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::HeaderName::from_static("cross-origin-opener-policy"),
+            HeaderValue::from_static("same-origin"),
+        ))
         .layer(SetResponseHeaderLayer::if_not_present(
             header::X_FRAME_OPTIONS,
             HeaderValue::from_static("DENY"),

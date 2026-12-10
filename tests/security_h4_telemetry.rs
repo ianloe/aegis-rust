@@ -52,6 +52,7 @@ async fn test_h4_telemetry_key_least_privilege_and_discovery_validation() {
                 .method("POST")
                 .uri("/api/telemetry/keys")
                 .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({ "name": "Missing scope" }).to_string()))
                 .unwrap(),
@@ -68,6 +69,7 @@ async fn test_h4_telemetry_key_least_privilege_and_discovery_validation() {
                 .method("POST")
                 .uri("/api/telemetry/keys")
                 .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({ "name": "Wildcard", "allowedAssetCodes": ["*"] }).to_string(),
@@ -86,6 +88,7 @@ async fn test_h4_telemetry_key_least_privilege_and_discovery_validation() {
                 .method("POST")
                 .uri("/api/telemetry/keys")
                 .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({

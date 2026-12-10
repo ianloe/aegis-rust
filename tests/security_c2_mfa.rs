@@ -32,6 +32,7 @@ async fn test_c2_mfa_reset_and_disable_requires_password_and_totp_and_audits() {
                 .uri("/api/auth/security")
                 .header("content-type", "application/json")
                 .header("cookie", &cookie)
+                .header(axum::http::header::ORIGIN, &cfg.app_origin)
                 .body(Body::from(json!({ "action": "setup_mfa" }).to_string()))
                 .unwrap(),
         )
@@ -48,6 +49,7 @@ async fn test_c2_mfa_reset_and_disable_requires_password_and_totp_and_audits() {
                 .uri("/api/auth/security")
                 .header("content-type", "application/json")
                 .header("cookie", &cookie)
+                .header(axum::http::header::ORIGIN, &cfg.app_origin)
                 .body(Body::from(
                     json!({ "action": "setup_mfa", "currentPassword": pw }).to_string(),
                 ))
@@ -73,6 +75,7 @@ async fn test_c2_mfa_reset_and_disable_requires_password_and_totp_and_audits() {
                 .uri("/api/auth/security")
                 .header("content-type", "application/json")
                 .header("cookie", &cookie)
+                .header(axum::http::header::ORIGIN, &cfg.app_origin)
                 .body(Body::from(
                     json!({ "action": "verify_mfa", "code": code }).to_string(),
                 ))
@@ -91,6 +94,7 @@ async fn test_c2_mfa_reset_and_disable_requires_password_and_totp_and_audits() {
                 .uri("/api/auth/security")
                 .header("content-type", "application/json")
                 .header("cookie", &cookie)
+                .header(axum::http::header::ORIGIN, &cfg.app_origin)
                 .body(Body::from(
                     json!({ "action": "setup_mfa", "currentPassword": pw }).to_string(),
                 ))
@@ -117,6 +121,7 @@ async fn test_c2_mfa_reset_and_disable_requires_password_and_totp_and_audits() {
                 .uri("/api/auth/security")
                 .header("content-type", "application/json")
                 .header("cookie", &cookie)
+                .header(axum::http::header::ORIGIN, &cfg.app_origin)
                 .body(Body::from(
                     json!({ "action": "disable_mfa", "currentPassword": pw }).to_string(),
                 ))
@@ -136,6 +141,7 @@ async fn test_c2_mfa_reset_and_disable_requires_password_and_totp_and_audits() {
                 .uri("/api/auth/security")
                 .header("content-type", "application/json")
                 .header("cookie", &cookie)
+                .header(axum::http::header::ORIGIN, &cfg.app_origin)
                 .body(Body::from(
                     json!({ "action": "disable_mfa", "currentPassword": pw, "code": next_code })
                         .to_string(),
@@ -163,6 +169,7 @@ async fn test_c2_mfa_reset_and_disable_requires_password_and_totp_and_audits() {
                 .uri("/api/auth/security")
                 .header("content-type", "application/json")
                 .header("cookie", &cookie)
+                .header(axum::http::header::ORIGIN, &cfg.app_origin)
                 .body(Body::from(
                     json!({ "action": "change_password", "currentPassword": pw, "newPassword": new_pw }).to_string(),
                 ))

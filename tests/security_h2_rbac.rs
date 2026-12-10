@@ -151,6 +151,7 @@ async fn test_h2_business_unit_scoping_and_gate_relaxation() {
                 .uri(format!("/api/assets/{asset_a}/gate"))
                 .header("content-type", "application/json")
                 .header("cookie", &cookie_a)
+                .header(axum::http::header::ORIGIN, &cfg.app_origin)
                 .body(Body::from(
                     json!({ "runtimeGateStatus": "ALLOW" }).to_string(),
                 ))
@@ -248,7 +249,8 @@ async fn test_h2_business_unit_scoping_and_gate_relaxation() {
         let mut builder = Request::builder()
             .method(method.clone())
             .uri(&uri)
-            .header("cookie", &cookie_a);
+            .header("cookie", &cookie_a)
+            .header(axum::http::header::ORIGIN, &cfg.app_origin);
         let body = if let Some(b) = body_opt {
             builder = builder.header("content-type", "application/json");
             Body::from(b.to_string())
@@ -275,6 +277,7 @@ async fn test_h2_business_unit_scoping_and_gate_relaxation() {
                 .method(Method::GET)
                 .uri("/api/risks")
                 .header("cookie", &cookie_a)
+                .header(axum::http::header::ORIGIN, &cfg.app_origin)
                 .body(Body::empty())
                 .unwrap(),
         )

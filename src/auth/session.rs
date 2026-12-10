@@ -86,7 +86,7 @@ pub fn build_session_cookie(cfg: &AppConfig, user: &SessionUser) -> Cookie<'stat
     let token = encode_session(cfg, user);
     Cookie::build((SESSION_COOKIE_NAME, token))
         .http_only(true)
-        .same_site(SameSite::Lax)
+        .same_site(SameSite::Strict)
         .secure(cfg.is_production && !cfg.allow_insecure_http)
         .path("/")
         .max_age(time::Duration::seconds(SESSION_MAX_AGE_SECONDS))
@@ -96,7 +96,7 @@ pub fn build_session_cookie(cfg: &AppConfig, user: &SessionUser) -> Cookie<'stat
 pub fn build_clear_session_cookie() -> Cookie<'static> {
     Cookie::build((SESSION_COOKIE_NAME, ""))
         .http_only(true)
-        .same_site(SameSite::Lax)
+        .same_site(SameSite::Strict)
         .path("/")
         .max_age(time::Duration::ZERO)
         .build()

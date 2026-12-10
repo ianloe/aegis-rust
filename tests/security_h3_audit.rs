@@ -69,6 +69,7 @@ async fn test_h3_audit_coverage_guards_and_rollback() {
                 .method("POST")
                 .uri("/api/admin/users")
                 .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
@@ -107,6 +108,7 @@ async fn test_h3_audit_coverage_guards_and_rollback() {
                 .method("POST")
                 .uri("/api/admin/users")
                 .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
@@ -131,6 +133,7 @@ async fn test_h3_audit_coverage_guards_and_rollback() {
                 .method("PATCH")
                 .uri("/api/admin/users")
                 .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
@@ -153,6 +156,7 @@ async fn test_h3_audit_coverage_guards_and_rollback() {
                 .method("PATCH")
                 .uri("/api/admin/users")
                 .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
@@ -186,6 +190,7 @@ async fn test_h3_audit_coverage_guards_and_rollback() {
                 .method("PATCH")
                 .uri("/api/ai/config")
                 .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
@@ -220,6 +225,7 @@ async fn test_h3_audit_coverage_guards_and_rollback() {
                 .method("PATCH")
                 .uri("/api/risks")
                 .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
@@ -273,6 +279,7 @@ async fn test_h3_audit_coverage_guards_and_rollback() {
                 .method("PATCH")
                 .uri("/api/risks")
                 .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
