@@ -11,7 +11,7 @@ RUN arch=$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/') \
     && curl -fsSL "https://github.com/tailwindlabs/tailwindcss/releases/download/v3.4.17/tailwindcss-linux-${arch}" -o /usr/local/bin/tailwindcss \
     && chmod +x /usr/local/bin/tailwindcss \
     && tailwindcss -i static/css/input.css -o static/css/app.css --minify
-RUN cargo build --release
+RUN cargo build --release -j 2
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
