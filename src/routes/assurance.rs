@@ -98,7 +98,7 @@ pub async fn get_assurance(State(state): State<AppState>, jar: CookieJar) -> App
         String,
         String,
         DateTime<Utc>,
-        String,
+        Option<String>,
     )> = if is_owner {
         sqlx::query_as(
                 r#"SELECT ex.id, ex."assetId", ex.title, ex."businessUnit", ex.status::text, ex."expiresAt", ex."approvedBy" FROM "PolicyException" ex JOIN "AIAsset" a ON a.id = ex."assetId" WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2)) ORDER BY ex."expiresAt" ASC"#,
@@ -193,6 +193,7 @@ pub async fn post_assurance(
     )
     .await?;
 
+    let is_approver = matches!(session.role, RoleCode::Admin | RoleCode::GovernanceOffice);
     let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("");
     let id = uuid::Uuid::new_v4().to_string();
     let mut tx = state.pool.begin().await?;
@@ -211,8 +212,21 @@ pub async fn post_assurance(
                 .get("name")
                 .and_then(|v| v.as_str())
                 .unwrap_or("Component");
+            let approved = if is_approver {
+                body.get("isApproved")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+            let (approved_by_id, approved_at): (Option<&str>, Option<DateTime<Utc>>) = if approved
+            {
+                (Some(session.id.as_str()), Some(Utc::now()))
+            } else {
+                (None, None)
+            };
             sqlx::query(
-                r#"INSERT INTO "AiBomComponent" (id, "assetId", "componentType", name, version, provider, "isApproved", "createdAt", "updatedAt") VALUES ($1, $2, $3::"BomComponentType", $4, $5, $6, $7, NOW(), NOW())"#,
+                r#"INSERT INTO "AiBomComponent" (id, "assetId", "componentType", name, version, provider, "isApproved", "requestedById", "approvedById", "approvedAt", "createdAt", "updatedAt") VALUES ($1, $2, $3::"BomComponentType", $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())"#,
             )
             .bind(&id)
             .bind(&scope.id)
@@ -220,7 +234,10 @@ pub async fn post_assurance(
             .bind(name)
             .bind(body.get("version").and_then(|v| v.as_str()).unwrap_or("1.0"))
             .bind(body.get("provider").and_then(|v| v.as_str()))
-            .bind(body.get("isApproved").and_then(|v| v.as_bool()).unwrap_or(true))
+            .bind(approved)
+            .bind(&session.id)
+            .bind(approved_by_id)
+            .bind(approved_at)
             .execute(&mut *tx)
             .await?;
         }
@@ -294,8 +311,23 @@ pub async fn post_assurance(
             } else {
                 None
             };
+            let (status, approved_by, approved_by_id, approved_at): (
+                &str,
+                Option<&str>,
+                Option<&str>,
+                Option<DateTime<Utc>>,
+            ) = if is_approver {
+                (
+                    "ACTIVE",
+                    Some(session.id.as_str()),
+                    Some(session.id.as_str()),
+                    Some(Utc::now()),
+                )
+            } else {
+                ("PENDING", None, None, None)
+            };
             sqlx::query(
-                r#"INSERT INTO "PolicyException" (id, "assetId", title, "businessUnit", justification, "compensatingControls", status, "expiresAt", "approvedBy", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE', NOW() + INTERVAL '90 days', $7, NOW(), NOW())"#,
+                r#"INSERT INTO "PolicyException" (id, "assetId", title, "businessUnit", justification, "compensatingControls", status, "expiresAt", "approvedBy", "requestedById", "approvedById", "approvedAt", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, $7::"ExceptionStatus", NOW() + INTERVAL '90 days', $8, $9, $10, $11, NOW(), NOW())"#,
             )
             .bind(&id)
             .bind(&resolved_asset_id)
@@ -303,7 +335,11 @@ pub async fn post_assurance(
             .bind(body.get("businessUnit").and_then(|v| v.as_str()).unwrap_or("Enterprise"))
             .bind(body.get("justification").and_then(|v| v.as_str()).unwrap_or(""))
             .bind(body.get("compensatingControls").and_then(|v| v.as_str()).unwrap_or(""))
-            .bind(&session.name)
+            .bind(status)
+            .bind(approved_by)
+            .bind(&session.id)
+            .bind(approved_by_id)
+            .bind(approved_at)
             .execute(&mut *tx)
             .await?;
         }
@@ -338,8 +374,21 @@ pub async fn post_assurance(
                         .collect()
                 })
                 .unwrap_or_default();
+            let approved = if is_approver {
+                body.get("isApproved")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+            let (approved_by_id, approved_at): (Option<&str>, Option<DateTime<Utc>>) = if approved
+            {
+                (Some(session.id.as_str()), Some(Utc::now()))
+            } else {
+                (None, None)
+            };
             sqlx::query(
-                r#"INSERT INTO "McpServerPolicy" (id, "assetId", "serverName", "allowedTools", "riskTier", "requiresHitl", "isApproved", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5::"McpToolRiskTier", $6, $7, NOW(), NOW())"#,
+                r#"INSERT INTO "McpServerPolicy" (id, "assetId", "serverName", "allowedTools", "riskTier", "requiresHitl", "isApproved", "requestedById", "approvedById", "approvedAt", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5::"McpToolRiskTier", $6, $7, $8, $9, $10, NOW(), NOW())"#,
             )
             .bind(&id)
             .bind(&scope.id)
@@ -347,7 +396,10 @@ pub async fn post_assurance(
             .bind(&tools)
             .bind(tier.as_str())
             .bind(body.get("requiresHitl").and_then(|v| v.as_bool()).unwrap_or(false))
-            .bind(body.get("isApproved").and_then(|v| v.as_bool()).unwrap_or(true))
+            .bind(approved)
+            .bind(&session.id)
+            .bind(approved_by_id)
+            .bind(approved_at)
             .execute(&mut *tx)
             .await?;
         }
@@ -367,8 +419,21 @@ pub async fn post_assurance(
                         .collect()
                 })
                 .unwrap_or_default();
+            let approved = if is_approver {
+                body.get("isApproved")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+            let (approved_by_id, approved_at): (Option<&str>, Option<DateTime<Utc>>) = if approved
+            {
+                (Some(session.id.as_str()), Some(Utc::now()))
+            } else {
+                (None, None)
+            };
             sqlx::query(
-                r#"INSERT INTO "A2aPeerLink" (id, "sourceAssetId", "targetName", "allowedSkills", "maxHopDepth", "allowPiiSharing", "isApproved", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())"#,
+                r#"INSERT INTO "A2aPeerLink" (id, "sourceAssetId", "targetName", "allowedSkills", "maxHopDepth", "allowPiiSharing", "isApproved", "requestedById", "approvedById", "approvedAt", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())"#,
             )
             .bind(&id)
             .bind(&scope.id)
@@ -376,7 +441,10 @@ pub async fn post_assurance(
             .bind(&skills)
             .bind(body.get("maxHopDepth").and_then(|v| v.as_i64()).unwrap_or(2) as i32)
             .bind(body.get("allowPiiSharing").and_then(|v| v.as_bool()).unwrap_or(false))
-            .bind(body.get("isApproved").and_then(|v| v.as_bool()).unwrap_or(true))
+            .bind(approved)
+            .bind(&session.id)
+            .bind(approved_by_id)
+            .bind(approved_at)
             .execute(&mut *tx)
             .await?;
         }
@@ -415,18 +483,20 @@ pub async fn patch_assurance(
     )
     .await?;
 
+    let is_approver = matches!(session.role, RoleCode::Admin | RoleCode::GovernanceOffice);
     let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("");
     let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("");
 
     if kind == "EXCEPTION" {
         let mut tx = state.pool.begin().await?;
-        let existing: Option<(Option<String>, String)> = sqlx::query_as(
-            r#"SELECT "assetId", status::text FROM "PolicyException" WHERE id = $1 FOR UPDATE"#,
+        let existing: Option<(Option<String>, String, Option<String>)> = sqlx::query_as(
+            r#"SELECT "assetId", status::text, "requestedById" FROM "PolicyException" WHERE id = $1 FOR UPDATE"#,
         )
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((opt_asset_id, prev_status)) = existing else {
+        let Some((opt_asset_id, prev_status, requested_by_id)) = existing else {
             return Err(AppError::NotFound(
                 "Policy exception not found.".to_string(),
             ));
@@ -440,16 +510,42 @@ pub async fn patch_assurance(
             ));
         }
 
-        let st = body
-            .get("status")
-            .and_then(|v| v.as_str())
-            .and_then(ExceptionStatus::from_str_opt)
-            .unwrap_or(ExceptionStatus::Revoked);
-        sqlx::query(r#"UPDATE "PolicyException" SET status = $1::"ExceptionStatus", "updatedAt" = NOW() WHERE id = $2"#)
+        let st = if action == "approve" {
+            ExceptionStatus::Active
+        } else {
+            body.get("status")
+                .and_then(|v| v.as_str())
+                .and_then(ExceptionStatus::from_str_opt)
+                .unwrap_or(ExceptionStatus::Revoked)
+        };
+
+        if st == ExceptionStatus::Active {
+            if !is_approver {
+                return Err(AppError::Forbidden(
+                    "Only Admin or Governance Office may approve policy exceptions.".to_string(),
+                ));
+            }
+            if requested_by_id.as_deref() == Some(session.id.as_str()) {
+                return Err(AppError::Conflict(
+                    "Approver must be different from the requester.".to_string(),
+                ));
+            }
+            sqlx::query(
+                r#"UPDATE "PolicyException" SET status = 'ACTIVE'::"ExceptionStatus", "approvedBy" = $1, "approvedById" = $1, "approvedAt" = NOW(), "updatedAt" = NOW() WHERE id = $2"#,
+            )
+            .bind(&session.id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        } else {
+            sqlx::query(
+                r#"UPDATE "PolicyException" SET status = $1::"ExceptionStatus", "updatedAt" = NOW() WHERE id = $2"#,
+            )
             .bind(st.as_str())
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        }
 
         append_audit_in_tx(
             &mut tx,
@@ -465,6 +561,64 @@ pub async fn patch_assurance(
         )
         .await?;
         tx.commit().await?;
+    } else if matches!(kind, "BOM" | "MCP" | "A2A") && action == "approve" {
+        if !is_approver {
+            return Err(AppError::Forbidden(
+                "Only Admin or Governance Office may approve assurance records.".to_string(),
+            ));
+        }
+        let (table, asset_col) = match kind {
+            "BOM" => ("AiBomComponent", "assetId"),
+            "MCP" => ("McpServerPolicy", "assetId"),
+            _ => ("A2aPeerLink", "sourceAssetId"),
+        };
+        let mut tx = state.pool.begin().await?;
+        let select_sql = format!(
+            r#"SELECT "{asset_col}", "isApproved", "requestedById" FROM "{table}" WHERE id = $1 FOR UPDATE"#
+        );
+        let existing: Option<(String, bool, Option<String>)> = sqlx::query_as(&select_sql)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some((asset_id, prev_approved, requested_by_id)) = existing else {
+            return Err(AppError::NotFound(
+                "Assurance record not found.".to_string(),
+            ));
+        };
+        let scope = load_asset_scope(&state.pool, &asset_id).await?;
+        ensure_asset_write(&session, &scope)?;
+        if requested_by_id.as_deref() == Some(session.id.as_str()) {
+            return Err(AppError::Conflict(
+                "Approver must be different from the requester.".to_string(),
+            ));
+        }
+        let update_sql = format!(
+            r#"UPDATE "{table}" SET "isApproved" = true, "approvedById" = $1, "approvedAt" = NOW(), "updatedAt" = NOW() WHERE id = $2"#
+        );
+        sqlx::query(&update_sql)
+            .bind(&session.id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+
+        append_audit_in_tx(
+            &mut tx,
+            AuditInput {
+                actor_id: Some(session.id),
+                actor_email: session.email,
+                action: format!("ASSURANCE_{kind}_APPROVED"),
+                entity_type: format!("ASSURANCE_{kind}"),
+                entity_id: id.to_string(),
+                before_state: Some(json!({ "isApproved": prev_approved })),
+                after_state: Some(json!({ "isApproved": true })),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+    } else {
+        return Err(AppError::BadRequest(
+            "Unsupported assurance update action.".to_string(),
+        ));
     }
 
     Ok(Json(json!({ "ok": true })).into_response())

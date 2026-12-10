@@ -278,16 +278,29 @@ pub async fn create_asset(
         .as_deref()
         .and_then(AssetType::from_str_opt)
         .unwrap_or(AssetType::Copilot);
-    let lifecycle_stage = body
-        .lifecycle_stage
-        .as_deref()
-        .and_then(LifecycleStage::from_str_opt)
-        .unwrap_or(LifecycleStage::Idea);
-    let autonomy_level = body
-        .autonomy_level
-        .as_deref()
-        .and_then(AutonomyLevel::from_str_opt)
-        .unwrap_or(AutonomyLevel::Assistive);
+    let lifecycle_stage = if session.role == RoleCode::Admin {
+        body.lifecycle_stage
+            .as_deref()
+            .and_then(LifecycleStage::from_str_opt)
+            .unwrap_or(LifecycleStage::Idea)
+    } else {
+        LifecycleStage::Idea
+    };
+    let autonomy_level = if session.role == RoleCode::Admin {
+        body.autonomy_level
+            .as_deref()
+            .and_then(AutonomyLevel::from_str_opt)
+            .unwrap_or(AutonomyLevel::Assistive)
+    } else {
+        AutonomyLevel::Assistive
+    };
+    if !matches!(session.role, RoleCode::Admin | RoleCode::GovernanceOffice)
+        && (body.quarterly_budget_amount.is_some() || body.quarterly_budget_currency.is_some())
+    {
+        return Err(AppError::Forbidden(
+            "Only Admin or Governance Office may set asset budgets.".to_string(),
+        ));
+    }
     let data_sensitivity = body
         .data_sensitivity
         .as_deref()
@@ -481,6 +494,8 @@ pub struct UpdateAssetBody {
     pub vendor_name: Option<String>,
     pub is_agent: Option<bool>,
     pub quarterly_budget_amount: Option<f64>,
+    pub quarterly_budget_currency: Option<String>,
+    pub reason: Option<String>,
 }
 
 pub async fn update_asset(
@@ -657,6 +672,34 @@ pub async fn update_asset(
         .lifecycle_stage
         .as_deref()
         .and_then(LifecycleStage::from_str_opt);
+    let next_aut = body
+        .autonomy_level
+        .as_deref()
+        .and_then(AutonomyLevel::from_str_opt);
+    let stage_changed = next_stage.is_some_and(|s| s.as_str() != prev_stage);
+    let aut_changed = next_aut.is_some_and(|a| a.as_str() != prev_aut);
+    let override_reason = body
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .map(ToString::to_string);
+    if stage_changed || aut_changed {
+        if session.role != RoleCode::Admin || override_reason.is_none() {
+            return Err(AppError::Conflict(
+                "Lifecycle stage and autonomy level change only through an approved stage gate."
+                    .to_string(),
+            ));
+        }
+    }
+    if (body.quarterly_budget_amount.is_some() || body.quarterly_budget_currency.is_some())
+        && !matches!(session.role, RoleCode::Admin | RoleCode::GovernanceOffice)
+    {
+        return Err(AppError::Forbidden(
+            "Only Admin or Governance Office may change asset budgets.".to_string(),
+        ));
+    }
+
     if let Some(stage) = next_stage {
         sqlx::query(r#"UPDATE "AIAsset" SET "lifecycleStage" = $1::"LifecycleStage", "updatedAt" = NOW() WHERE id = $2"#)
             .bind(stage.as_str())
@@ -664,10 +707,6 @@ pub async fn update_asset(
             .execute(&mut *tx)
             .await?;
     }
-    let next_aut = body
-        .autonomy_level
-        .as_deref()
-        .and_then(AutonomyLevel::from_str_opt);
     if let Some(aut) = next_aut {
         sqlx::query(r#"UPDATE "AIAsset" SET "autonomyLevel" = $1::"AutonomyLevel", "updatedAt" = NOW() WHERE id = $2"#)
             .bind(aut.as_str())
@@ -689,13 +728,29 @@ pub async fn update_asset(
             .execute(&mut *tx)
             .await?;
     }
+    if let Some(curr) = body
+        .quarterly_budget_currency
+        .as_deref()
+        .and_then(Currency::from_str_opt)
+    {
+        sqlx::query(r#"UPDATE "AIAsset" SET "quarterlyBudgetCurrency" = $1::"Currency", "updatedAt" = NOW() WHERE id = $2"#)
+            .bind(curr.as_str())
+            .bind(&asset_id)
+            .execute(&mut *tx)
+            .await?;
+    }
 
+    let audit_action = if stage_changed || aut_changed {
+        "ASSET_STAGE_OVERRIDE"
+    } else {
+        "ASSET_UPDATED"
+    };
     append_audit_in_tx(
         &mut tx,
         AuditInput {
             actor_id: Some(session.id),
             actor_email: session.email,
-            action: "ASSET_UPDATED".to_string(),
+            action: audit_action.to_string(),
             entity_type: "AI_ASSET".to_string(),
             entity_id: asset_id.clone(),
             before_state: Some(json!({
@@ -707,6 +762,7 @@ pub async fn update_asset(
                 "name": body.name.as_deref().map(str::trim).unwrap_or(&prev_name),
                 "lifecycleStage": next_stage.map(|s| s.as_str()).unwrap_or(&prev_stage),
                 "autonomyLevel": next_aut.map(|a| a.as_str()).unwrap_or(&prev_aut),
+                "reason": override_reason,
             })),
         },
     )
@@ -1052,14 +1108,20 @@ pub async fn import_assets_csv(
             .get("assetType")
             .and_then(|s| AssetType::from_str_opt(s))
             .unwrap_or(AssetType::Copilot);
-        let stage = row
-            .get("lifecycleStage")
-            .and_then(|s| LifecycleStage::from_str_opt(s))
-            .unwrap_or(LifecycleStage::Idea);
-        let autonomy = row
-            .get("autonomyLevel")
-            .and_then(|s| AutonomyLevel::from_str_opt(s))
-            .unwrap_or(AutonomyLevel::Assistive);
+        let stage = if session.role == RoleCode::Admin {
+            row.get("lifecycleStage")
+                .and_then(|s| LifecycleStage::from_str_opt(s))
+                .unwrap_or(LifecycleStage::Idea)
+        } else {
+            LifecycleStage::Idea
+        };
+        let autonomy = if session.role == RoleCode::Admin {
+            row.get("autonomyLevel")
+                .and_then(|s| AutonomyLevel::from_str_opt(s))
+                .unwrap_or(AutonomyLevel::Assistive)
+        } else {
+            AutonomyLevel::Assistive
+        };
         let country = row
             .get("country")
             .filter(|s| !s.is_empty())

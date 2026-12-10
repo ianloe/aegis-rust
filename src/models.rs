@@ -291,6 +291,7 @@ pg_enum!(EvalType {
 });
 
 pg_enum!(ExceptionStatus {
+    Pending => "PENDING",
     Active => "ACTIVE",
     Expired => "EXPIRED",
     Revoked => "REVOKED",
