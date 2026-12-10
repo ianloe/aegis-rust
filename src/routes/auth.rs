@@ -16,6 +16,7 @@ use crate::{
     auth::{
         mfa::{build_otpauth_uri, generate_totp_secret, verify_totp_code_with_step},
         password::{hash_password, verify_password},
+        password_policy::validate_new_password,
         rate_limit::resolve_client_ip,
         session::{
             SessionUser, build_clear_session_cookie_for, create_session_cookie,
@@ -206,6 +207,7 @@ pub async fn login(
                 role,
                 business_unit_id: bu_id,
                 session_version: sess_ver,
+                must_change_password: false,
             };
 
             let ua = headers
@@ -422,6 +424,7 @@ pub async fn login(
                 role,
                 business_unit_id: bu_id,
                 session_version: sess_ver,
+                must_change_password: false,
             };
 
             let ua = headers
@@ -795,11 +798,7 @@ pub async fn post_security(
 
             let cur_pw = body.current_password.unwrap_or_default();
             let new_pw = body.new_password.unwrap_or_default();
-            if new_pw.len() < 10 {
-                return Err(AppError::BadRequest(
-                    "New password must be at least 10 characters.".to_string(),
-                ));
-            }
+            validate_new_password(&new_pw, &session.email).map_err(AppError::BadRequest)?;
             let row: (String,) =
                 sqlx::query_as(r#"SELECT "passwordHash" FROM "User" WHERE id = $1"#)
                     .bind(&session.id)
@@ -819,7 +818,7 @@ pub async fn post_security(
             let updated: (i32,) = sqlx::query_as(
                 r#"
                 UPDATE "User"
-                SET "passwordHash" = $1, "sessionVersion" = "sessionVersion" + 1, "updatedAt" = NOW()
+                SET "passwordHash" = $1, "sessionVersion" = "sessionVersion" + 1, "mustChangePassword" = false, "updatedAt" = NOW()
                 WHERE id = $2
                 RETURNING "sessionVersion"
                 "#,
@@ -846,6 +845,7 @@ pub async fn post_security(
 
             let mut refreshed = session.clone();
             refreshed.session_version = updated.0;
+            refreshed.must_change_password = false;
             let cookie =
                 create_session_cookie(&state.pool, &state.config, &refreshed, None, None).await?;
 

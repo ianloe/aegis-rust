@@ -2,7 +2,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use sqlx::PgPool;
 
-use crate::{auth::password::hash_password, config::AppConfig};
+use crate::{
+    auth::{password::hash_password, password_policy::validate_new_password},
+    config::AppConfig,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -301,6 +304,8 @@ pub async fn seed_reference_config(pool: &PgPool, cfg: &AppConfig) -> anyhow::Re
 
     // Initial admin user
     if let Some(ref admin_pw) = cfg.initial_admin_password {
+        validate_new_password(admin_pw, &cfg.initial_admin_email)
+            .map_err(|e| anyhow::anyhow!("INITIAL_ADMIN_PASSWORD fails password policy: {e}"))?;
         let exists: Option<(String,)> = sqlx::query_as(r#"SELECT id FROM "User" WHERE email = $1"#)
             .bind(&cfg.initial_admin_email)
             .fetch_optional(pool)
@@ -312,8 +317,8 @@ pub async fn seed_reference_config(pool: &PgPool, cfg: &AppConfig) -> anyhow::Re
                     .await?;
             sqlx::query(
                 r#"
-                INSERT INTO "User" (id, email, name, "passwordHash", "roleId", "isActive", "sessionVersion", "createdAt", "updatedAt")
-                VALUES ($1, $2, 'System Administrator', $3, $4, true, 1, NOW(), NOW())
+                INSERT INTO "User" (id, email, name, "passwordHash", "roleId", "isActive", "sessionVersion", "mustChangePassword", "createdAt", "updatedAt")
+                VALUES ($1, $2, 'System Administrator', $3, $4, true, 1, true, NOW(), NOW())
                 "#,
             )
             .bind(uuid::Uuid::new_v4().to_string())

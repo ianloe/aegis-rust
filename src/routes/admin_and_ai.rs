@@ -15,7 +15,10 @@ use crate::{
         get_stored_ai_config, mask_ai_config,
     },
     audit::{AuditInput, append_audit_in_tx, verify_audit_log_chain, write_audit_log},
-    auth::{password::hash_password, session::require_api_session},
+    auth::{
+        password::hash_password, password_policy::validate_new_password,
+        session::require_api_session,
+    },
     error::{AppError, AppResult},
     governance::alerts::run_governance_digest_alerts,
     models::{AlertChannel, RoleCode},
@@ -186,6 +189,7 @@ pub async fn create_user(
         .ok_or_else(|| AppError::BadRequest("Invalid roleCode.".to_string()))?;
     let email = body.email.trim().to_lowercase();
     let name = body.name.trim().to_string();
+    validate_new_password(&body.password, &email).map_err(AppError::BadRequest)?;
 
     let mut tx = state.pool.begin().await?;
     let role_row: (String,) = sqlx::query_as(r#"SELECT id FROM "Role" WHERE code::text = $1"#)
@@ -196,8 +200,8 @@ pub async fn create_user(
     let id = uuid::Uuid::new_v4().to_string();
     let insert_res = sqlx::query(
         r#"
-        INSERT INTO "User" (id, email, name, "passwordHash", "roleId", "businessUnitId", "isActive", "sessionVersion", "createdAt", "updatedAt")
-        VALUES ($1, $2, $3, $4, $5, $6, true, 1, NOW(), NOW())
+        INSERT INTO "User" (id, email, name, "passwordHash", "roleId", "businessUnitId", "isActive", "sessionVersion", "mustChangePassword", "createdAt", "updatedAt")
+        VALUES ($1, $2, $3, $4, $5, $6, true, 1, true, NOW(), NOW())
         "#,
     )
     .bind(&id)

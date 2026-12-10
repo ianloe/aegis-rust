@@ -672,6 +672,7 @@ pub async fn get_asset_gate(
             role,
             business_unit_id: auth.session_business_unit_id,
             session_version: 1,
+            must_change_password: false,
         };
         ensure_asset_read(&sess_view, &scope)?;
     }

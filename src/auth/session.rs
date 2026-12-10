@@ -42,6 +42,8 @@ pub struct SessionUser {
     pub role: RoleCode,
     pub business_unit_id: Option<String>,
     pub session_version: i32,
+    #[serde(default)]
+    pub must_change_password: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -204,9 +206,9 @@ pub async fn resolve_session_from_token(
         return None;
     }
 
-    let row = sqlx::query_as::<_, (bool, String, String, Option<String>, i32, String)>(
+    let row = sqlx::query_as::<_, (bool, String, String, Option<String>, i32, String, bool)>(
         r#"
-        SELECT u."isActive", u.email, u.name, u."businessUnitId", u."sessionVersion", r.code::text
+        SELECT u."isActive", u.email, u.name, u."businessUnitId", u."sessionVersion", r.code::text, u."mustChangePassword"
         FROM "User" u
         JOIN "Role" r ON r.id = u."roleId"
         JOIN "Session" s ON s."userId" = u.id
@@ -223,7 +225,8 @@ pub async fn resolve_session_from_token(
     .await
     .ok()??;
 
-    let (is_active, email, name, business_unit_id, session_version, role_str) = row;
+    let (is_active, email, name, business_unit_id, session_version, role_str, must_change_password) =
+        row;
     if !is_active || session_version != decoded.session_version {
         return None;
     }
@@ -241,6 +244,7 @@ pub async fn resolve_session_from_token(
         role,
         business_unit_id,
         session_version,
+        must_change_password,
     })
 }
 

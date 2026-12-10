@@ -25,7 +25,9 @@ use serde_json::json;
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer, trace::TraceLayer};
 use url::Url;
 
-use crate::auth::session::SESSION_COOKIE_NAME;
+use crate::auth::session::{
+    HOST_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, resolve_session_from_token,
+};
 use crate::state::AppState;
 
 fn origin_matches(candidate: &str, expected: &str) -> bool {
@@ -48,43 +50,76 @@ async fn security_and_csrf_middleware(
     let method = req.method().clone();
     let path = req.uri().path().to_string();
 
-    if method != Method::GET && method != Method::HEAD {
-        let has_bearer = req
-            .headers()
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.starts_with("Bearer "));
+    let has_bearer = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("Bearer "));
 
-        let has_session_cookie = req
-            .headers()
-            .get(header::COOKIE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| {
-                v.split(';').any(|c| {
-                    let name = c.trim().split('=').next().unwrap_or("");
-                    name == SESSION_COOKIE_NAME || name == "__Host-aegisx_session"
-                })
-            });
-
-        if !has_bearer && has_session_cookie {
-            let candidate = req
-                .headers()
-                .get(header::ORIGIN)
-                .and_then(|v| v.to_str().ok())
-                .or_else(|| {
-                    req.headers()
-                        .get(header::REFERER)
-                        .and_then(|v| v.to_str().ok())
-                });
-            let ok = candidate.is_some_and(|c| origin_matches(c, &state.config.app_origin));
-            if !ok {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(json!({ "error": "CSRF origin check failed." })),
-                )
-                    .into_response();
+    let session_cookie_val = req
+        .headers()
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            let mut host_val = None;
+            let mut std_val = None;
+            for part in v.split(';') {
+                let trimmed = part.trim();
+                if let Some((name, val)) = trimmed.split_once('=') {
+                    if name == HOST_SESSION_COOKIE_NAME {
+                        host_val = Some(val.to_string());
+                    } else if name == SESSION_COOKIE_NAME {
+                        std_val = Some(val.to_string());
+                    }
+                }
             }
+            host_val.or(std_val)
+        });
+
+    if method != Method::GET
+        && method != Method::HEAD
+        && !has_bearer
+        && session_cookie_val.is_some()
+    {
+        let candidate = req
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .or_else(|| {
+                req.headers()
+                    .get(header::REFERER)
+                    .and_then(|v| v.to_str().ok())
+            });
+        let ok = candidate.is_some_and(|c| origin_matches(c, &state.config.app_origin));
+        if !ok {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": "CSRF origin check failed." })),
+            )
+                .into_response();
         }
+    }
+
+    if path.starts_with("/api/")
+        && !has_bearer
+        && !matches!(
+            path.as_str(),
+            "/api/auth/me"
+                | "/api/auth/security"
+                | "/api/auth/logout"
+                | "/api/auth/login"
+                | "/api/health"
+        )
+        && let Some(ref token) = session_cookie_val
+        && let Some(sess) =
+            resolve_session_from_token(&state.pool, &state.config, Some(token.as_str())).await
+        && sess.must_change_password
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Password change required before accessing this endpoint." })),
+        )
+            .into_response();
     }
 
     let mut resp = next.run(req).await;
