@@ -19,30 +19,5 @@
   </table>
 </div>
 
-<script>
-  async function loadAudit() {
-    const res = await fetch('/api/audit');
-    if (!res.ok) return;
-    const data = await res.json();
-    const banner = document.getElementById('chainBanner');
-    if (data.verification?.valid) {
-      banner.className = 'mb-4 p-4 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm font-medium';
-      banner.textContent = `Audit Chain Verified: ${data.verification.checked} hash-chained entries intact.`;
-    } else {
-      banner.className = 'mb-4 p-4 rounded-lg border border-red-200 bg-red-50 text-red-800 text-sm font-medium';
-      banner.textContent = `Audit Chain Broken at entry: ${data.verification?.brokenEntryId}`;
-    }
-
-    document.getElementById('auditTable').innerHTML = (data.entries || []).map(e => `
-      <tr>
-        <td class="px-4 py-2.5 text-xs text-slate-500">${new Date(e.createdAt).toLocaleString()}</td>
-        <td class="px-4 py-2.5 text-xs">${e.actorEmail}</td>
-        <td class="px-4 py-2.5 text-xs font-semibold">${e.action}</td>
-        <td class="px-4 py-2.5 text-xs">${e.entityType}:${e.entityId}</td>
-        <td class="px-4 py-2.5 font-mono text-[11px] text-slate-400 truncate max-w-[180px]">${e.entryHash || '-'}</td>
-      </tr>
-    `).join('');
-  }
-  loadAudit();
-</script>
+<script src="/static/js/audit.js"></script>
 {% endblock %}

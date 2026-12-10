@@ -16,7 +16,10 @@
     <p class="text-xs text-slate-500 mb-4">Protect your account with a 6-digit code from Google Authenticator, Microsoft Authenticator, or 1Password.</p>
 
     <div id="mfaEnableBox" class="hidden space-y-3">
-      <button onclick="startMfaSetup()" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">Set Up Authenticator App</button>
+      <div class="flex gap-2">
+        <input type="password" id="setupMfaPw" placeholder="Confirm Current Password" class="px-3 py-1.5 border border-slate-300 rounded text-xs" />
+        <button id="startMfaSetupBtn" type="button" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">Set Up Authenticator App</button>
+      </div>
       <div id="mfaSetupPanel" class="hidden p-4 bg-slate-50 border border-slate-200 rounded-md space-y-3 text-xs">
         <div>Manual Secret: <code id="mfaSecret" class="font-mono font-bold text-slate-900 select-all"></code></div>
         <div class="truncate">URI: <code id="mfaUri" class="font-mono text-slate-600"></code></div>
@@ -28,8 +31,9 @@
     </div>
 
     <div id="mfaDisableBox" class="hidden">
-      <form id="disableMfaForm" class="flex gap-2 text-xs">
+      <form id="disableMfaForm" class="flex flex-wrap gap-2 text-xs">
         <input type="password" id="disableMfaPw" required placeholder="Current Password" class="px-3 py-1.5 border border-slate-300 rounded" />
+        <input type="text" id="disableMfaCode" maxlength="6" required placeholder="6-digit TOTP code" class="px-3 py-1.5 border border-slate-300 rounded w-36" />
         <button type="submit" class="px-3 py-1.5 bg-red-600 text-white rounded font-medium">Disable MFA</button>
       </form>
     </div>
@@ -47,87 +51,5 @@
   </div>
 </div>
 
-<script>
-  function secToast(msg, ok = true) {
-    const el = document.getElementById('secToast');
-    el.textContent = msg;
-    el.className = ok
-      ? 'mb-4 px-4 py-2.5 rounded-md text-sm font-medium bg-emerald-50 border border-emerald-200 text-emerald-800'
-      : 'mb-4 px-4 py-2.5 rounded-md text-sm font-medium bg-red-50 border border-red-200 text-red-800';
-  }
-
-  async function loadSecurity() {
-    const res = await fetch('/api/auth/security');
-    if (!res.ok) return;
-    const data = await res.json();
-    const badge = document.getElementById('mfaBadge');
-    if (data.mfaEnabled) {
-      badge.textContent = 'Enabled';
-      badge.className = 'px-2 py-0.5 text-xs rounded bg-emerald-50 text-emerald-700 font-medium';
-      document.getElementById('mfaDisableBox').classList.remove('hidden');
-      document.getElementById('mfaEnableBox').classList.add('hidden');
-    } else {
-      badge.textContent = 'Not Enabled';
-      badge.className = 'px-2 py-0.5 text-xs rounded bg-slate-100 text-slate-600';
-      document.getElementById('mfaEnableBox').classList.remove('hidden');
-      document.getElementById('mfaDisableBox').classList.add('hidden');
-    }
-  }
-
-  async function startMfaSetup() {
-    const res = await fetch('/api/auth/security', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'setup_mfa' }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      document.getElementById('mfaSecret').textContent = data.secret;
-      document.getElementById('mfaUri').textContent = data.otpauthUri;
-      document.getElementById('mfaSetupPanel').classList.remove('hidden');
-    }
-  }
-
-  document.getElementById('verifyMfaForm').addEventListener('submit', async e => {
-    e.preventDefault();
-    const res = await fetch('/api/auth/security', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'verify_mfa', code: document.getElementById('verifyMfaCode').value }),
-    });
-    const data = await res.json();
-    if (res.ok) { secToast('MFA enabled.'); loadSecurity(); }
-    else secToast(data.error || 'Invalid code.', false);
-  });
-
-  document.getElementById('disableMfaForm').addEventListener('submit', async e => {
-    e.preventDefault();
-    const res = await fetch('/api/auth/security', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'disable_mfa', currentPassword: document.getElementById('disableMfaPw').value }),
-    });
-    const data = await res.json();
-    if (res.ok) { secToast('MFA disabled.'); loadSecurity(); }
-    else secToast(data.error || 'Failed to disable MFA.', false);
-  });
-
-  document.getElementById('changePwForm').addEventListener('submit', async e => {
-    e.preventDefault();
-    const res = await fetch('/api/auth/security', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'change_password',
-        currentPassword: document.getElementById('curPw').value,
-        newPassword: document.getElementById('newPw').value,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) { secToast('Password updated.'); e.target.reset(); }
-    else secToast(data.error || 'Failed to update password.', false);
-  });
-
-  loadSecurity();
-</script>
+<script src="/static/js/security.js"></script>
 {% endblock %}

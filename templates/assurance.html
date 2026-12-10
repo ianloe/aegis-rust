@@ -29,19 +29,5 @@
   </div>
 </div>
 
-<script>
-  async function loadAssurance() {
-    const res = await fetch('/api/assurance');
-    if (!res.ok) return;
-    const d = await res.json();
-    const empty = '<div class="text-slate-400">None recorded.</div>';
-    document.getElementById('bomList').innerHTML = (d.bom || []).map(x => `<div class="p-2 bg-slate-50 rounded border"><strong>${x.name}</strong> v${x.version} (${x.componentType})</div>`).join('') || empty;
-    document.getElementById('dsList').innerHTML = (d.dataSources || []).map(x => `<div class="p-2 bg-slate-50 rounded border"><strong>${x.sourceName}</strong> (${x.classification})</div>`).join('') || empty;
-    document.getElementById('evalList').innerHTML = (d.evals || []).map(x => `<div class="p-2 bg-slate-50 rounded border"><strong>${x.suiteName}</strong>: ${x.passRate}% (${x.passed ? 'PASS' : 'FAIL'})</div>`).join('') || empty;
-    document.getElementById('excList').innerHTML = (d.exceptions || []).map(x => `<div class="p-2 bg-slate-50 rounded border"><strong>${x.title}</strong> (${x.status})</div>`).join('') || empty;
-    document.getElementById('mcpList').innerHTML = (d.mcpPolicies || []).map(x => `<div class="p-2 bg-slate-50 rounded border"><strong>${x.serverName}</strong>: ${(x.allowedTools || []).join(', ')}</div>`).join('') || empty;
-    document.getElementById('a2aList').innerHTML = (d.a2aLinks || []).map(x => `<div class="p-2 bg-slate-50 rounded border"><strong>${x.targetName}</strong> (maxHop: ${x.maxHopDepth})</div>`).join('') || empty;
-  }
-  loadAssurance();
-</script>
+<script src="/static/js/assurance.js"></script>
 {% endblock %}

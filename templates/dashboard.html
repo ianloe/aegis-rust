@@ -43,23 +43,11 @@
   <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
     <div class="flex items-center justify-between mb-3">
       <h2 class="font-semibold text-slate-800">BYO-AI Governance Briefing</h2>
-      <button onclick="generateInsight()" class="px-3 py-1.5 text-xs bg-sky-700 text-white rounded hover:bg-sky-800">Generate Insight</button>
+      <button id="generateInsightBtn" type="button" class="px-3 py-1.5 text-xs bg-sky-700 text-white rounded hover:bg-sky-800">Generate Insight</button>
     </div>
     <div id="insightBox" class="text-sm text-slate-600 whitespace-pre-wrap">Click "Generate Insight" to query your configured BYO-AI provider (OpenRouter, Gemini, Claude, OpenAI, or Ollama).</div>
   </div>
 </div>
 
-<script>
-  async function generateInsight() {
-    const box = document.getElementById('insightBox');
-    box.textContent = 'Generating executive briefing...';
-    const res = await fetch('/api/ai/insights', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scope: 'EXECUTIVE' }),
-    });
-    const data = await res.json();
-    box.textContent = res.ok ? data.insight : (data.error || 'AI provider not configured.');
-  }
-</script>
+<script src="/static/js/dashboard.js"></script>
 {% endblock %}

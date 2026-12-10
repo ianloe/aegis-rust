@@ -21,27 +21,5 @@
   </table>
 </div>
 
-<script>
-  async function loadCompliance() {
-    const res = await fetch('/api/compliance');
-    if (!res.ok) return;
-    const data = await res.json();
-    document.getElementById('fwCards').innerHTML = (data.frameworks || []).map(f => `
-      <div class="p-4 border border-slate-200 rounded-md">
-        <div class="font-mono text-xs text-sky-700 font-semibold">${f.code} (${f.version})</div>
-        <div class="font-semibold text-slate-800 mt-1">${f.name}</div>
-        <p class="text-xs text-slate-500 mt-1">${f.description}</p>
-      </div>
-    `).join('');
-
-    document.getElementById('reqTable').innerHTML = (data.requirements || []).map(r => `
-      <tr>
-        <td class="px-4 py-3 font-mono text-xs">${r.code}</td>
-        <td class="px-4 py-3 font-medium">${r.title}</td>
-        <td class="px-4 py-3 text-xs text-slate-600">${r.description}</td>
-      </tr>
-    `).join('');
-  }
-  loadCompliance();
-</script>
+<script src="/static/js/compliance.js"></script>
 {% endblock %}

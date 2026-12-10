@@ -20,36 +20,5 @@
   </table>
 </div>
 
-<script>
-  async function loadShadow() {
-    const res = await fetch('/api/discovery');
-    if (!res.ok) return;
-    const { candidates } = await res.json();
-    document.getElementById('shadowTable').innerHTML = (candidates || []).map(c => `
-      <tr>
-        <td class="px-4 py-3"><div class="font-medium">${c.providerName}</div><div class="text-xs text-slate-500 font-mono">${c.domain}</div></td>
-        <td class="px-4 py-3 text-xs">${c.category}</td>
-        <td class="px-4 py-3 text-xs font-mono">${c.source}</td>
-        <td class="px-4 py-3 text-xs">${c.businessUnit}</td>
-        <td class="px-4 py-3 text-xs">${c.requestCount}</td>
-        <td class="px-4 py-3 text-xs font-semibold">${c.status}</td>
-        <td class="px-4 py-3 space-x-2 text-xs">
-          <button onclick="setDisc('${c.id}', 'SANCTIONED')" class="text-emerald-700 hover:underline">Sanction</button>
-          <button onclick="setDisc('${c.id}', 'BLOCKED')" class="text-red-600 hover:underline">Block</button>
-          <button onclick="setDisc('${c.id}', 'DISMISSED')" class="text-slate-500 hover:underline">Dismiss</button>
-        </td>
-      </tr>
-    `).join('') || '<tr><td colspan="7" class="px-4 py-6 text-slate-400 text-center">No Shadow AI candidates detected yet.</td></tr>';
-  }
-
-  async function setDisc(id, status) {
-    await fetch('/api/discovery', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, status }),
-    });
-    loadShadow();
-  }
-  loadShadow();
-</script>
+<script src="/static/js/shadow_ai.js"></script>
 {% endblock %}

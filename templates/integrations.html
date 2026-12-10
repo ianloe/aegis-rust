@@ -29,7 +29,7 @@
       <p class="text-xs text-slate-500 mb-4">Scan for residual risk appetite breaches, overdue remediation actions, and overdue AAEF appraisals, and dispatch alerts across configured channels.</p>
     </div>
     <div>
-      <button onclick="runDigest()" class="px-4 py-2 bg-slate-900 text-white rounded-md hover:bg-slate-800 text-xs font-medium">Run Governance Digest Now</button>
+      <button id="runDigestBtn" type="button" class="px-4 py-2 bg-slate-900 text-white rounded-md hover:bg-slate-800 text-xs font-medium">Run Governance Digest Now</button>
     </div>
   </div>
 </div>
@@ -68,124 +68,5 @@
   </table>
 </div>
 
-<script>
-  function intToast(msg, ok = true) {
-    const el = document.getElementById('intToast');
-    el.textContent = msg;
-    el.className = ok
-      ? 'mb-4 px-4 py-2.5 rounded-md text-sm font-medium bg-emerald-50 border border-emerald-200 text-emerald-800'
-      : 'mb-4 px-4 py-2.5 rounded-md text-sm font-medium bg-red-50 border border-red-200 text-red-800';
-  }
-
-  async function loadIntegrations() {
-    const [keysRes, alertsRes] = await Promise.all([
-      fetch('/api/telemetry/keys'),
-      fetch('/api/alerts'),
-    ]);
-
-    if (keysRes.ok) {
-      const { keys } = await keysRes.json();
-      document.getElementById('keysTable').innerHTML = (keys || []).map(k => `
-        <tr>
-          <td class="px-4 py-3 font-medium">${k.name}</td>
-          <td class="px-4 py-3 font-mono text-xs">${k.keyPrefix}...</td>
-          <td class="px-4 py-3 text-xs">${(k.allowedAssetCodes || []).join(', ')}</td>
-          <td class="px-4 py-3"><span class="px-2 py-0.5 text-xs rounded ${k.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}">${k.isActive ? 'Active' : 'Revoked'}</span></td>
-          <td class="px-4 py-3 space-x-2 text-xs">
-            <button onclick="toggleKey('${k.id}', ${!k.isActive})" class="text-sky-700 hover:underline">${k.isActive ? 'Revoke' : 'Activate'}</button>
-            <button onclick="deleteKey('${k.id}')" class="text-red-600 hover:underline">Delete</button>
-          </td>
-        </tr>
-      `).join('');
-    }
-
-    if (alertsRes.ok) {
-      const { rules } = await alertsRes.json();
-      document.getElementById('rulesTable').innerHTML = (rules || []).map(r => `
-        <tr>
-          <td class="px-4 py-3">
-            <div class="font-medium text-slate-800">${r.label}</div>
-            <div class="text-xs text-slate-500">${r.eventType}</div>
-          </td>
-          <td class="px-4 py-3">
-            <select id="ch-${r.id}" class="px-2 py-1 border border-slate-300 rounded text-xs">
-              <option value="IN_APP" ${r.channel === 'IN_APP' ? 'selected' : ''}>IN_APP</option>
-              <option value="WEBHOOK" ${r.channel === 'WEBHOOK' ? 'selected' : ''}>WEBHOOK</option>
-              <option value="TELEGRAM" ${r.channel === 'TELEGRAM' ? 'selected' : ''}>TELEGRAM</option>
-            </select>
-          </td>
-          <td class="px-4 py-3 space-y-1">
-            <input type="text" id="wh-${r.id}" placeholder="Webhook URL or Bot Token" class="w-full px-2 py-1 border border-slate-300 rounded text-xs" />
-            <input type="text" id="tg-${r.id}" value="${r.telegramChatId || ''}" placeholder="Telegram Chat ID" class="w-full px-2 py-1 border border-slate-300 rounded text-xs" />
-          </td>
-          <td class="px-4 py-3">
-            <input type="checkbox" id="en-${r.id}" ${r.isEnabled ? 'checked' : ''} />
-          </td>
-          <td class="px-4 py-3">
-            <button onclick="saveRule('${r.id}')" class="px-3 py-1 bg-sky-700 text-white rounded text-xs">Save</button>
-          </td>
-        </tr>
-      `).join('');
-    }
-  }
-
-  document.getElementById('createKeyForm').addEventListener('submit', async e => {
-    e.preventDefault();
-    const codes = document.getElementById('kAssets').value.split(',').map(s => s.trim()).filter(Boolean);
-    const res = await fetch('/api/telemetry/keys', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: document.getElementById('kName').value, allowedAssetCodes: codes }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      document.getElementById('newKeyValue').textContent = data.key.rawKey;
-      document.getElementById('newKeyBanner').classList.remove('hidden');
-      e.target.reset();
-      loadIntegrations();
-    } else intToast('Failed to generate key.', false);
-  });
-
-  async function toggleKey(id, isActive) {
-    await fetch('/api/telemetry/keys', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, isActive }),
-    });
-    loadIntegrations();
-  }
-
-  async function deleteKey(id) {
-    await fetch('/api/telemetry/keys?id=' + encodeURIComponent(id), { method: 'DELETE' });
-    loadIntegrations();
-  }
-
-  async function saveRule(id) {
-    const body = {
-      id,
-      isEnabled: document.getElementById('en-' + id).checked,
-      channel: document.getElementById('ch-' + id).value,
-      telegramChatId: document.getElementById('tg-' + id).value,
-    };
-    const wh = document.getElementById('wh-' + id).value.trim();
-    if (wh) body.webhookUrl = wh;
-    const res = await fetch('/api/alerts', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (res.ok) intToast('Alert rule saved.');
-    else intToast('Failed to save alert rule.', false);
-  }
-
-  async function runDigest() {
-    const res = await fetch('/api/alerts', { method: 'POST' });
-    const data = await res.json();
-    if (res.ok) {
-      intToast(`Digest complete: ${data.digest.appetiteBreaches} risk breaches, ${data.digest.overdueActions} overdue actions, ${data.digest.overdueAppraisals} overdue appraisals.`);
-    } else intToast('Failed to run digest.', false);
-  }
-
-  loadIntegrations();
-</script>
+<script src="/static/js/integrations.js"></script>
 {% endblock %}

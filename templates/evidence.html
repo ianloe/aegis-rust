@@ -26,38 +26,5 @@
   </table>
 </div>
 
-<script>
-  async function loadEvidence() {
-    const res = await fetch('/api/evidence');
-    if (!res.ok) return;
-    const { evidence } = await res.json();
-    document.getElementById('evTable').innerHTML = (evidence || []).map(ev => `
-      <tr>
-        <td class="px-4 py-3 font-medium">${ev.title}</td>
-        <td class="px-4 py-3 text-xs font-mono">${ev.type}</td>
-        <td class="px-4 py-3 text-xs">${ev.type === 'FILE' ? `<a href="/api/evidence/${ev.id}/download" class="text-sky-700 hover:underline">${ev.originalFilename}</a>` : `<a href="${ev.url || '#'}" target="_blank" class="text-sky-700 hover:underline">${ev.url || '-'}</a>`}</td>
-        <td class="px-4 py-3 text-xs"><button onclick="delEv('${ev.id}')" class="text-red-600 hover:underline">Delete</button></td>
-      </tr>
-    `).join('') || '<tr><td colspan="4" class="px-4 py-6 text-slate-400 text-center">No evidence uploaded yet.</td></tr>';
-  }
-
-  document.getElementById('evForm').addEventListener('submit', async e => {
-    e.preventDefault();
-    const fd = new FormData();
-    fd.append('title', document.getElementById('evTitle').value);
-    const url = document.getElementById('evUrl').value;
-    if (url) fd.append('url', url);
-    const file = document.getElementById('evFile').files[0];
-    if (file) fd.append('file', file);
-    await fetch('/api/evidence', { method: 'POST', body: fd });
-    e.target.reset();
-    loadEvidence();
-  });
-
-  async function delEv(id) {
-    await fetch('/api/evidence?id=' + encodeURIComponent(id), { method: 'DELETE' });
-    loadEvidence();
-  }
-  loadEvidence();
-</script>
+<script src="/static/js/evidence.js"></script>
 {% endblock %}

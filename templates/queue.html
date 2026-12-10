@@ -36,52 +36,5 @@
   </table>
 </div>
 
-<script>
-  async function loadGates() {
-    const [aRes, gRes] = await Promise.all([fetch('/api/assets'), fetch('/api/gates')]);
-    if (aRes.ok) {
-      const { assets } = await aRes.json();
-      document.getElementById('gAsset').innerHTML = (assets || []).map(a => `<option value="${a.id}">${a.assetCode} - ${a.name}</option>`).join('');
-    }
-    if (gRes.ok) {
-      const { requests } = await gRes.json();
-      document.getElementById('gatesTable').innerHTML = (requests || []).map(r => `
-        <tr>
-          <td class="px-4 py-3 font-medium">${r.asset?.assetCode || ''}</td>
-          <td class="px-4 py-3 text-xs">${r.targetLifecycleStage}</td>
-          <td class="px-4 py-3 text-xs">${r.targetAutonomyLevel}</td>
-          <td class="px-4 py-3 text-xs"><span class="px-2 py-0.5 rounded ${r.readinessPassed ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${r.readinessPassed ? 'PASSED' : 'GAPS'}</span></td>
-          <td class="px-4 py-3 text-xs font-semibold">${r.status}</td>
-          <td class="px-4 py-3 space-x-2 text-xs">
-            ${r.status === 'PENDING' ? `<button onclick="reviewGate('${r.id}', 'APPROVED')" class="text-emerald-700 hover:underline">Approve</button><button onclick="reviewGate('${r.id}', 'REJECTED')" class="text-red-600 hover:underline">Reject</button>` : 'Reviewed'}
-          </td>
-        </tr>
-      `).join('') || '<tr><td colspan="6" class="px-4 py-6 text-slate-400 text-center">No stage-gate requests yet.</td></tr>';
-    }
-  }
-
-  document.getElementById('gateForm').addEventListener('submit', async e => {
-    e.preventDefault();
-    await fetch('/api/gates', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        assetId: document.getElementById('gAsset').value,
-        targetLifecycleStage: document.getElementById('gStage').value,
-        targetAutonomyLevel: document.getElementById('gAut').value,
-      }),
-    });
-    loadGates();
-  });
-
-  async function reviewGate(id, status) {
-    await fetch('/api/gates', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, status }),
-    });
-    loadGates();
-  }
-  loadGates();
-</script>
+<script src="/static/js/queue.js"></script>
 {% endblock %}

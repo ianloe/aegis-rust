@@ -33,42 +33,5 @@
   </table>
 </div>
 
-<script>
-  async function loadVendors() {
-    const [aRes, vRes] = await Promise.all([fetch('/api/assets'), fetch('/api/vendors')]);
-    if (aRes.ok) {
-      const { assets } = await aRes.json();
-      document.getElementById('vAsset').innerHTML = (assets || []).map(a => `<option value="${a.id}">${a.assetCode} - ${a.name}</option>`).join('');
-    }
-    if (vRes.ok) {
-      const { vendors } = await vRes.json();
-      document.getElementById('vendorsTable').innerHTML = (vendors || []).map(v => `
-        <tr>
-          <td class="px-4 py-3 font-medium">${v.asset?.assetCode || ''}</td>
-          <td class="px-4 py-3">${v.vendorName}</td>
-          <td class="px-4 py-3 text-xs">${v.dataResidency}</td>
-          <td class="px-4 py-3 text-xs">${v.zeroDataRetention ? 'Yes' : 'No'}</td>
-          <td class="px-4 py-3 text-xs font-semibold">${v.status}</td>
-        </tr>
-      `).join('') || '<tr><td colspan="5" class="px-4 py-6 text-slate-400 text-center">No vendor assessments recorded.</td></tr>';
-    }
-  }
-
-  document.getElementById('vendorForm').addEventListener('submit', async e => {
-    e.preventDefault();
-    await fetch('/api/vendors', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        assetId: document.getElementById('vAsset').value,
-        vendorName: document.getElementById('vName').value,
-        dataResidency: document.getElementById('vRes').value,
-        status: document.getElementById('vStatus').value,
-      }),
-    });
-    e.target.reset();
-    loadVendors();
-  });
-  loadVendors();
-</script>
+<script src="/static/js/vendors.js"></script>
 {% endblock %}
