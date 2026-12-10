@@ -11,6 +11,9 @@ pub enum AppError {
     BadRequest(String),
 
     #[error("{0}")]
+    UnsupportedMediaType(String),
+
+    #[error("{0}")]
     Unauthorized(String),
 
     #[error("{0}")]
@@ -44,6 +47,11 @@ impl IntoResponse for AppError {
             AppError::BadRequest(msg) => {
                 (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response()
             }
+            AppError::UnsupportedMediaType(msg) => (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                Json(json!({ "error": msg })),
+            )
+                .into_response(),
             AppError::Unauthorized(msg) => {
                 (StatusCode::UNAUTHORIZED, Json(json!({ "error": msg }))).into_response()
             }

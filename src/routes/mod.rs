@@ -15,7 +15,7 @@ pub mod telemetry;
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Request, State},
+    extract::{DefaultBodyLimit, Request, State},
     http::{HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -208,7 +208,8 @@ pub fn build_router(state: AppState) -> Router {
             "/api/evidence",
             get(compliance::list_evidence)
                 .post(compliance::upload_evidence)
-                .delete(compliance::delete_evidence),
+                .delete(compliance::delete_evidence)
+                .layer(DefaultBodyLimit::max(25 * 1024 * 1024)),
         )
         .route(
             "/api/evidence/{id}/download",
@@ -301,6 +302,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/about", get(pages::about_page))
         // Static files
         .nest_service("/static", ServeDir::new("static"))
+        .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             security_and_csrf_middleware,

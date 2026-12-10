@@ -8,6 +8,8 @@ use axum_extra::extract::CookieJar;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
 
 use crate::{
     audit::{AuditInput, append_audit_in_tx},
@@ -782,16 +784,18 @@ pub async fn list_evidence(State(state): State<AppState>, jar: CookieJar) -> App
         Option<String>,
         Option<String>,
         Option<i32>,
+        Option<String>,
         String,
         String,
         DateTime<Utc>,
     )> = if session.role == RoleCode::AssetOwner {
         sqlx::query_as(
                 r#"
-                SELECT e.id, e.title, e.type::text, e.url, e."originalFilename", e."fileSize", e."entityType", e."entityId", e."createdAt"
+                SELECT e.id, e.title, e.type::text, e.url, e."originalFilename", e."fileSize", e."sha256", e."entityType", e."entityId", e."createdAt"
                 FROM "Evidence" e
                 JOIN "AIAsset" a ON a.id = e."assetId"
-                WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
+                WHERE e."deletedAt" IS NULL
+                  AND (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
                 ORDER BY e."createdAt" DESC
                 LIMIT 200
                 "#,
@@ -803,8 +807,9 @@ pub async fn list_evidence(State(state): State<AppState>, jar: CookieJar) -> App
     } else {
         sqlx::query_as(
                 r#"
-                SELECT id, title, type::text, url, "originalFilename", "fileSize", "entityType", "entityId", "createdAt"
+                SELECT id, title, type::text, url, "originalFilename", "fileSize", "sha256", "entityType", "entityId", "createdAt"
                 FROM "Evidence"
+                WHERE "deletedAt" IS NULL
                 ORDER BY "createdAt" DESC
                 LIMIT 200
                 "#,
@@ -823,14 +828,104 @@ pub async fn list_evidence(State(state): State<AppState>, jar: CookieJar) -> App
                 "url": r.3,
                 "originalFilename": r.4,
                 "fileSize": r.5,
-                "entityType": r.6,
-                "entityId": r.7,
-                "createdAt": r.8,
+                "sha256": r.6,
+                "entityType": r.7,
+                "entityId": r.8,
+                "createdAt": r.9,
             })
         })
         .collect();
 
     Ok(Json(json!({ "evidence": items })).into_response())
+}
+
+fn sniff_allowed_mime(head: &[u8], orig_name: Option<&str>) -> Option<&'static str> {
+    let ext = orig_name
+        .and_then(|n| std::path::Path::new(n).extension())
+        .and_then(|e| e.to_str())
+        .map(str::to_lowercase)
+        .unwrap_or_default();
+
+    if let Some(kind) = infer::get(head) {
+        return match kind.mime_type() {
+            "application/pdf" => Some("application/pdf"),
+            "image/png" => Some("image/png"),
+            "image/jpeg" => Some("image/jpeg"),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => {
+                Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+            }
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => {
+                Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            }
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation" => {
+                Some("application/vnd.openxmlformats-officedocument.presentationml.presentation")
+            }
+            "application/zip" => match ext.as_str() {
+                "docx" => {
+                    Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                }
+                "xlsx" => Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                "pptx" => Some(
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                ),
+                _ => None,
+            },
+            _ => None,
+        };
+    }
+
+    if head.contains(&0) || std::str::from_utf8(head).is_err() {
+        return None;
+    }
+
+    match ext.as_str() {
+        "csv" => Some("text/csv"),
+        "txt" => Some("text/plain"),
+        "json" => Some("application/json"),
+        _ => None,
+    }
+}
+
+fn validate_evidence_link(raw: &str, is_production: bool) -> Result<String, AppError> {
+    let parsed = url::Url::parse(raw.trim())
+        .map_err(|_| AppError::BadRequest("Invalid evidence URL.".to_string()))?;
+    let scheme = parsed.scheme();
+    if scheme == "https" || (!is_production && scheme == "http") {
+        Ok(parsed.to_string())
+    } else {
+        Err(AppError::BadRequest(
+            "Evidence links must use https:// (or http:// in dev mode).".to_string(),
+        ))
+    }
+}
+
+fn format_rfc6266_attachment(orig_name: &str) -> String {
+    let ascii: String = orig_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let ascii = if ascii.is_empty() {
+        "evidence.bin".to_string()
+    } else {
+        ascii
+    };
+    let encoded: String = orig_name
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
 pub async fn upload_evidence(
@@ -847,49 +942,96 @@ pub async fn upload_evidence(
     )
     .await?;
 
+    let id = uuid::Uuid::new_v4().to_string();
     let mut title = String::new();
     let mut entity_type = "AI_ASSET".to_string();
     let mut entity_id = "PORTFOLIO".to_string();
     let mut link_url: Option<String> = None;
-    let mut file_bytes: Option<Vec<u8>> = None;
     let mut orig_name: Option<String> = None;
-    let mut mime_type: Option<String> = None;
+    let mut streamed_file: Option<(std::path::PathBuf, usize, String, String)> = None;
 
-    while let Some(field) = multipart
+    while let Some(mut field) = multipart
         .next_field()
         .await
-        .map_err(|e| AppError::BadRequest(e.to_string()))?
+        .map_err(|_| AppError::BadRequest("Invalid multipart upload.".to_string()))?
     {
         let name = field.name().unwrap_or("").to_string();
         match name.as_str() {
-            "title" => title = field.text().await.unwrap_or_default(),
+            "title" => {
+                title = field
+                    .text()
+                    .await
+                    .map_err(|_| AppError::BadRequest("Invalid multipart upload.".to_string()))?;
+            }
             "entityType" => {
                 entity_type = field
                     .text()
                     .await
-                    .unwrap_or_else(|_| "AI_ASSET".to_string())
+                    .map_err(|_| AppError::BadRequest("Invalid multipart upload.".to_string()))?;
             }
             "entityId" => {
                 entity_id = field
                     .text()
                     .await
-                    .unwrap_or_else(|_| "PORTFOLIO".to_string())
+                    .map_err(|_| AppError::BadRequest("Invalid multipart upload.".to_string()))?;
             }
             "url" => {
-                let t = field.text().await.unwrap_or_default();
+                let t = field
+                    .text()
+                    .await
+                    .map_err(|_| AppError::BadRequest("Invalid multipart upload.".to_string()))?;
                 if !t.trim().is_empty() {
                     link_url = Some(t);
                 }
             }
             "file" => {
                 orig_name = field.file_name().map(ToString::to_string);
-                mime_type = field.content_type().map(ToString::to_string);
-                let data = field
-                    .bytes()
+                tokio::fs::create_dir_all(&state.config.upload_dir)
                     .await
-                    .map_err(|e| AppError::BadRequest(e.to_string()))?;
-                if !data.is_empty() {
-                    file_bytes = Some(data.to_vec());
+                    .map_err(|e| AppError::Internal(e.into()))?;
+                let tmp_path =
+                    std::path::Path::new(&state.config.upload_dir).join(format!("{id}.tmp"));
+                let mut out_file = tokio::fs::File::create(&tmp_path)
+                    .await
+                    .map_err(|e| AppError::Internal(e.into()))?;
+                let mut hasher = Sha256::new();
+                let mut head_buf: Vec<u8> = Vec::new();
+                let mut total_bytes = 0usize;
+
+                while let Some(chunk) = field
+                    .chunk()
+                    .await
+                    .map_err(|_| AppError::BadRequest("Invalid multipart upload.".to_string()))?
+                {
+                    if head_buf.len() < 8192 {
+                        let take = (8192 - head_buf.len()).min(chunk.len());
+                        head_buf.extend_from_slice(&chunk[..take]);
+                    }
+                    hasher.update(&chunk);
+                    total_bytes += chunk.len();
+                    out_file
+                        .write_all(&chunk)
+                        .await
+                        .map_err(|e| AppError::Internal(e.into()))?;
+                }
+                out_file
+                    .flush()
+                    .await
+                    .map_err(|e| AppError::Internal(e.into()))?;
+
+                if total_bytes == 0 {
+                    let _ = tokio::fs::remove_file(&tmp_path).await;
+                } else {
+                    let Some(detected_mime) = sniff_allowed_mime(&head_buf, orig_name.as_deref())
+                    else {
+                        let _ = tokio::fs::remove_file(&tmp_path).await;
+                        return Err(AppError::UnsupportedMediaType(
+                            "Unsupported evidence file type.".to_string(),
+                        ));
+                    };
+                    let sha256_hex = hex::encode(hasher.finalize());
+                    streamed_file =
+                        Some((tmp_path, total_bytes, detected_mime.to_string(), sha256_hex));
                 }
             }
             _ => {}
@@ -904,46 +1046,54 @@ pub async fn upload_evidence(
 
     let normalized_entity_type = entity_type.trim().to_uppercase();
     let resolved_asset_id =
-        resolve_evidence_asset_id(&state.pool, &normalized_entity_type, &entity_id).await?;
+        match resolve_evidence_asset_id(&state.pool, &normalized_entity_type, &entity_id).await {
+            Ok(id_opt) => id_opt,
+            Err(e) => {
+                if let Some((ref tmp, ..)) = streamed_file {
+                    let _ = tokio::fs::remove_file(tmp).await;
+                }
+                return Err(e);
+            }
+        };
     if let Some(ref asset_id) = resolved_asset_id {
         let scope = load_asset_scope(&state.pool, asset_id).await?;
-        ensure_asset_write(&session, &scope)?;
+        if let Err(e) = ensure_asset_write(&session, &scope) {
+            if let Some((ref tmp, ..)) = streamed_file {
+                let _ = tokio::fs::remove_file(tmp).await;
+            }
+            return Err(e);
+        }
     } else if session.role == RoleCode::AssetOwner {
+        if let Some((ref tmp, ..)) = streamed_file {
+            let _ = tokio::fs::remove_file(tmp).await;
+        }
         return Err(AppError::Forbidden(
             "Insufficient permissions for portfolio-level evidence.".to_string(),
         ));
     }
 
-    let id = uuid::Uuid::new_v4().to_string();
     let mut tx = state.pool.begin().await?;
-    if let Some(bytes) = file_bytes {
-        tokio::fs::create_dir_all(&state.config.upload_dir)
-            .await
-            .map_err(|e| AppError::Internal(e.into()))?;
-        let safe_name = orig_name
-            .as_deref()
-            .unwrap_or("upload.bin")
-            .replace(['/', '\\'], "_");
-        let stored_name = format!("{id}_{safe_name}");
-        let full_path = std::path::Path::new(&state.config.upload_dir).join(&stored_name);
-        tokio::fs::write(&full_path, &bytes)
+    if let Some((tmp_path, total_bytes, detected_mime, sha256_hex)) = streamed_file {
+        let final_path = std::path::Path::new(&state.config.upload_dir).join(&id);
+        tokio::fs::rename(&tmp_path, &final_path)
             .await
             .map_err(|e| AppError::Internal(e.into()))?;
 
         sqlx::query(
             r#"
             INSERT INTO "Evidence"
-              (id, title, type, "filePath", "originalFilename", "mimeType", "fileSize",
+              (id, title, type, "filePath", "originalFilename", "mimeType", "fileSize", "sha256",
                "entityType", "entityId", "assetId", "uploadedById", "createdAt")
-            VALUES ($1, $2, 'FILE', $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+            VALUES ($1, $2, 'FILE', $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
             "#,
         )
         .bind(&id)
         .bind(title.trim())
-        .bind(&stored_name)
+        .bind(&id)
         .bind(&orig_name)
-        .bind(&mime_type)
-        .bind(bytes.len() as i32)
+        .bind(&detected_mime)
+        .bind(total_bytes as i32)
+        .bind(&sha256_hex)
         .bind(&normalized_entity_type)
         .bind(&entity_id)
         .bind(&resolved_asset_id)
@@ -951,6 +1101,10 @@ pub async fn upload_evidence(
         .execute(&mut *tx)
         .await?;
     } else {
+        let validated_url = validate_evidence_link(
+            link_url.as_deref().unwrap_or(""),
+            state.config.is_production,
+        )?;
         sqlx::query(
             r#"
             INSERT INTO "Evidence"
@@ -960,7 +1114,7 @@ pub async fn upload_evidence(
         )
         .bind(&id)
         .bind(title.trim())
-        .bind(&link_url)
+        .bind(&validated_url)
         .bind(&normalized_entity_type)
         .bind(&entity_id)
         .bind(&resolved_asset_id)
@@ -1027,16 +1181,17 @@ pub async fn delete_evidence(
     }
 
     let mut tx = state.pool.begin().await?;
-    let before: Option<(String, String)> =
-        sqlx::query_as(r#"SELECT title, type::text FROM "Evidence" WHERE id = $1 FOR UPDATE"#)
-            .bind(&q.id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let Some((ev_title, ev_type)) = before else {
+    let before: Option<(String, String, Option<String>)> = sqlx::query_as(
+        r#"SELECT title, type::text, "filePath" FROM "Evidence" WHERE id = $1 AND "deletedAt" IS NULL FOR UPDATE"#,
+    )
+    .bind(&q.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((ev_title, ev_type, file_path_opt)) = before else {
         return Err(AppError::NotFound("Evidence item not found.".to_string()));
     };
 
-    sqlx::query(r#"DELETE FROM "Evidence" WHERE id = $1"#)
+    sqlx::query(r#"UPDATE "Evidence" SET "deletedAt" = NOW() WHERE id = $1"#)
         .bind(&q.id)
         .execute(&mut *tx)
         .await?;
@@ -1055,6 +1210,11 @@ pub async fn delete_evidence(
     )
     .await?;
     tx.commit().await?;
+
+    if let Some(fp) = file_path_opt {
+        let full_path = std::path::Path::new(&state.config.upload_dir).join(fp);
+        let _ = tokio::fs::remove_file(full_path).await;
+    }
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -1081,7 +1241,7 @@ pub async fn download_evidence(
         String,
         String,
     )> = sqlx::query_as(
-        r#"SELECT "filePath", "originalFilename", "mimeType", "assetId", "entityType", "entityId" FROM "Evidence" WHERE id = $1"#,
+        r#"SELECT "filePath", "originalFilename", "mimeType", "assetId", "entityType", "entityId" FROM "Evidence" WHERE id = $1 AND "deletedAt" IS NULL"#,
     )
     .bind(&id)
     .fetch_optional(&state.pool)
@@ -1111,16 +1271,21 @@ pub async fn download_evidence(
         .await
         .map_err(|_| AppError::NotFound("Stored file missing on disk.".to_string()))?;
 
-    let ct = mime_type.unwrap_or_else(|| "application/octet-stream".to_string());
-    let fname = orig_name.unwrap_or_else(|| "evidence.bin".to_string());
+    let ct = match mime_type.as_deref() {
+        Some(m @ ("application/pdf" | "image/png" | "image/jpeg")) => m.to_string(),
+        _ => "application/octet-stream".to_string(),
+    };
+    let fname = orig_name.as_deref().unwrap_or("evidence.bin");
 
     Ok((
         [
             (header::CONTENT_TYPE, ct),
             (
                 header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{fname}\""),
+                format_rfc6266_attachment(fname),
             ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (header::CACHE_CONTROL, "no-store".to_string()),
         ],
         data,
     )
