@@ -27,7 +27,7 @@ fn render_html<T: Template>(tmpl: T) -> Response {
 }
 
 async fn require_page_user(state: &AppState, jar: &CookieJar) -> Result<SessionUser, Response> {
-    let token = crate::auth::session::extract_session_token(&jar);
+    let token = crate::auth::session::extract_session_token(jar);
     resolve_session_from_token(&state.pool, &state.config, token)
         .await
         .ok_or_else(|| Redirect::to("/login").into_response())
