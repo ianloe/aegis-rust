@@ -30,16 +30,28 @@ use crate::auth::session::{
 };
 use crate::state::AppState;
 
-fn origin_matches(candidate: &str, expected: &str) -> bool {
+fn origin_matches(candidate: &str, expected: &str, allow_local_loopback_alias: bool) -> bool {
     let Ok(cand_url) = Url::parse(candidate) else {
         return false;
     };
     let Ok(exp_url) = Url::parse(expected) else {
         return false;
     };
-    cand_url.scheme() == exp_url.scheme()
-        && cand_url.host_str() == exp_url.host_str()
-        && cand_url.port_or_known_default() == exp_url.port_or_known_default()
+    if cand_url.scheme() != exp_url.scheme()
+        || cand_url.port_or_known_default() != exp_url.port_or_known_default()
+    {
+        return false;
+    }
+    let ch = cand_url.host_str();
+    let eh = exp_url.host_str();
+    if ch == eh {
+        return true;
+    }
+    allow_local_loopback_alias
+        && matches!(
+            (ch, eh),
+            (Some("localhost"), Some("127.0.0.1")) | (Some("127.0.0.1"), Some("localhost"))
+        )
 }
 
 async fn security_and_csrf_middleware(
@@ -90,7 +102,9 @@ async fn security_and_csrf_middleware(
                     .get(header::REFERER)
                     .and_then(|v| v.to_str().ok())
             });
-        let ok = candidate.is_some_and(|c| origin_matches(c, &state.config.app_origin));
+        let allow_alias = state.config.allow_insecure_http;
+        let ok =
+            candidate.is_some_and(|c| origin_matches(c, &state.config.app_origin, allow_alias));
         if !ok {
             return (
                 StatusCode::FORBIDDEN,
