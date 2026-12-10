@@ -2,32 +2,229 @@
 {% block title %}Assurance &amp; AI-BOM | Aegis{% endblock %}
 {% block page_title %}Assurance &amp; AI-BOM{% endblock %}
 {% block content %}
-<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-2">AI Bill of Materials (AI-BOM)</h2>
-    <div id="bomList" class="space-y-2 text-xs"></div>
+<div id="assuranceToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
+
+<!-- AI Assurance Brief + Tab Bar -->
+<div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm mb-6">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="text-xs text-slate-600">Runtime Kill-Switch, AI Bill of Materials, RAG Data Lineage, Safety Evals, MCP/A2A Policies, Exceptions &amp; AUP Attestations.</div>
+    <button id="assuranceInsightBtn" type="button" class="px-3 py-1.5 text-xs bg-sky-700 text-white rounded-md hover:bg-sky-800">Generate AI Assurance Brief</button>
   </div>
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-2">Data Lineage &amp; RAG Sources</h2>
-    <div id="dsList" class="space-y-2 text-xs"></div>
+  <div id="assuranceInsightBox" class="hidden mt-3 p-3 rounded bg-slate-50 border border-slate-200 text-xs text-slate-700 whitespace-pre-wrap"></div>
+</div>
+
+<div class="flex flex-wrap items-center gap-2 mb-6 border-b border-slate-200 pb-3">
+  <button id="tabAssuranceBomBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-slate-900 text-white">Kill-Switch &amp; AI-BOM</button>
+  <button id="tabAssuranceLineageBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Data Lineage &amp; Evals</button>
+  <button id="tabAssuranceMcpBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">MCP &amp; A2A Graph</button>
+  <button id="tabAssuranceExcBtn" type="button" class="px-3 py-1.5 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Exceptions &amp; AUP</button>
+</div>
+
+<!-- Tab 1: Kill-Switch & AI-BOM -->
+<div id="panelAssuranceBom" class="space-y-6">
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Runtime Kill-Switch Gates</div>
+    <table class="w-full text-sm text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+        <tr>
+          <th class="px-4 py-2.5">Asset</th>
+          <th class="px-4 py-2.5">Gate Status</th>
+          <th class="px-4 py-2.5">Reason</th>
+          <th class="px-4 py-2.5">Controls</th>
+        </tr>
+      </thead>
+      <tbody id="gateTable" class="divide-y divide-slate-100"></tbody>
+    </table>
   </div>
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-2">Red-Team &amp; Safety Evals</h2>
-    <div id="evalList" class="space-y-2 text-xs"></div>
-  </div>
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-2">Policy Exceptions / Waivers</h2>
-    <div id="excList" class="space-y-2 text-xs"></div>
-  </div>
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-2">MCP Server Policies</h2>
-    <div id="mcpList" class="space-y-2 text-xs"></div>
-  </div>
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-2">A2A Peer Trust Links</h2>
-    <div id="a2aList" class="space-y-2 text-xs"></div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+      <h2 class="font-semibold text-slate-800 mb-3">Register AI-BOM Component</h2>
+      <form id="bomForm" class="space-y-3 text-sm">
+        <div class="grid grid-cols-2 gap-3">
+          <select id="bomAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+          <select id="bomType" class="px-3 py-2 border border-slate-300 rounded-md">
+            <option value="MODEL">MODEL</option>
+            <option value="PROMPT">PROMPT</option>
+            <option value="MCP_SERVER">MCP_SERVER</option>
+            <option value="TOOL">TOOL</option>
+            <option value="GUARDRAIL">GUARDRAIL</option>
+            <option value="DATASET">DATASET</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <input type="text" id="bomName" required placeholder="Component Name" class="px-3 py-2 border border-slate-300 rounded-md" />
+          <input type="text" id="bomVersion" value="1.0" placeholder="Version" class="px-3 py-2 border border-slate-300 rounded-md" />
+          <input type="text" id="bomProvider" placeholder="Provider (optional)" class="px-3 py-2 border border-slate-300 rounded-md" />
+        </div>
+        <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">+ Add AI-BOM Component</button>
+      </form>
+    </div>
+
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+      <h2 class="font-semibold text-slate-800 mb-3">AI Bill of Materials (AI-BOM)</h2>
+      <div id="bomList" class="space-y-2 text-xs"></div>
+    </div>
   </div>
 </div>
 
-<script src="/static/js/assurance.js"></script>
+<!-- Tab 2: Data Lineage & Evals -->
+<div id="panelAssuranceLineage" class="hidden space-y-6">
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-4">
+      <h2 class="font-semibold text-slate-800">Register RAG / Data Source</h2>
+      <form id="dsForm" class="space-y-3 text-sm">
+        <div class="grid grid-cols-2 gap-3">
+          <select id="dsAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+          <select id="dsType" class="px-3 py-2 border border-slate-300 rounded-md">
+            <option value="VECTOR_DB">VECTOR_DB</option>
+            <option value="DATA_WAREHOUSE">DATA_WAREHOUSE</option>
+            <option value="CRM_ERP">CRM_ERP</option>
+            <option value="DOCUMENT_REPO">DOCUMENT_REPO</option>
+            <option value="API">API</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <input type="text" id="dsName" required placeholder="Source Name" class="px-3 py-2 border border-slate-300 rounded-md" />
+          <select id="dsClass" class="px-3 py-2 border border-slate-300 rounded-md">
+            <option value="INTERNAL">INTERNAL</option>
+            <option value="CONFIDENTIAL">CONFIDENTIAL</option>
+            <option value="RESTRICTED">RESTRICTED</option>
+            <option value="PUBLIC">PUBLIC</option>
+          </select>
+        </div>
+        <label class="flex items-center gap-2 text-xs">
+          <input type="checkbox" id="dsPii" />
+          <span>Contains PII / Personal Data</span>
+        </label>
+        <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">+ Register Data Source</button>
+      </form>
+      <div class="pt-3 border-t border-slate-200">
+        <h3 class="font-semibold text-xs uppercase text-slate-500 mb-2">Registered Data Sources</h3>
+        <div id="dsList" class="space-y-2 text-xs"></div>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-4">
+      <h2 class="font-semibold text-slate-800">Record Red-Team / Safety Eval</h2>
+      <form id="evalForm" class="space-y-3 text-sm">
+        <div class="grid grid-cols-2 gap-3">
+          <select id="evalAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+          <select id="evalType" class="px-3 py-2 border border-slate-300 rounded-md">
+            <option value="RED_TEAM">RED_TEAM</option>
+            <option value="PROMPT_INJECTION">PROMPT_INJECTION</option>
+            <option value="HALLUCINATION">HALLUCINATION</option>
+            <option value="BIAS_FAIRNESS">BIAS_FAIRNESS</option>
+            <option value="SAFETY_BENCHMARK">SAFETY_BENCHMARK</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <input type="text" id="evalSuite" required placeholder="Suite Name" class="px-3 py-2 border border-slate-300 rounded-md" />
+          <input type="number" id="evalRate" min="0" max="100" step="0.1" value="95" placeholder="Pass %" class="px-3 py-2 border border-slate-300 rounded-md" />
+          <input type="number" id="evalThresh" min="0" max="100" step="0.1" value="90" placeholder="Threshold %" class="px-3 py-2 border border-slate-300 rounded-md" />
+        </div>
+        <button type="submit" class="px-4 py-2 bg-emerald-700 text-white rounded-md text-xs font-medium hover:bg-emerald-800">+ Record Eval</button>
+      </form>
+      <div class="pt-3 border-t border-slate-200">
+        <h3 class="font-semibold text-xs uppercase text-slate-500 mb-2">Eval Scorecards</h3>
+        <div id="evalList" class="space-y-2 text-xs"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 3: MCP & A2A Graph -->
+<div id="panelAssuranceMcp" class="hidden space-y-6">
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-4">
+      <h2 class="font-semibold text-slate-800">Add MCP Server Policy</h2>
+      <form id="mcpForm" class="space-y-3 text-sm">
+        <div class="grid grid-cols-2 gap-3">
+          <select id="mcpAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+          <select id="mcpTier" class="px-3 py-2 border border-slate-300 rounded-md">
+            <option value="READ_ONLY">READ_ONLY</option>
+            <option value="WRITE">WRITE</option>
+            <option value="DESTRUCTIVE">DESTRUCTIVE</option>
+          </select>
+        </div>
+        <input type="text" id="mcpServer" required placeholder="MCP Server Name (e.g. postgres-mcp)" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+        <input type="text" id="mcpTools" required placeholder="Allowed Tools (comma-separated, e.g. read_query, list_tables)" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+        <label class="flex items-center gap-2 text-xs">
+          <input type="checkbox" id="mcpHitl" />
+          <span>Requires Human-in-the-Loop (HITL) confirmation</span>
+        </label>
+        <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">+ Add MCP Policy</button>
+      </form>
+      <div class="pt-3 border-t border-slate-200">
+        <h3 class="font-semibold text-xs uppercase text-slate-500 mb-2">MCP Server Policies</h3>
+        <div id="mcpList" class="space-y-2 text-xs"></div>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-4">
+      <h2 class="font-semibold text-slate-800">Add A2A Peer Trust Link</h2>
+      <form id="a2aForm" class="space-y-3 text-sm">
+        <div class="grid grid-cols-2 gap-3">
+          <select id="a2aAsset" required class="px-3 py-2 border border-slate-300 rounded-md"></select>
+          <input type="number" id="a2aHop" min="1" max="10" value="2" placeholder="Max Hop Depth" class="px-3 py-2 border border-slate-300 rounded-md" />
+        </div>
+        <input type="text" id="a2aTarget" required placeholder="Target Peer Agent Name / Card URL" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+        <input type="text" id="a2aSkills" required placeholder="Allowed Skills (comma-separated)" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+        <label class="flex items-center gap-2 text-xs">
+          <input type="checkbox" id="a2aPii" />
+          <span>Allow PII sharing across A2A delegation</span>
+        </label>
+        <button type="submit" class="px-4 py-2 bg-indigo-700 text-white rounded-md text-xs font-medium hover:bg-indigo-800">+ Add A2A Link</button>
+      </form>
+      <div class="pt-3 border-t border-slate-200">
+        <h3 class="font-semibold text-xs uppercase text-slate-500 mb-2">A2A Peer Trust Links</h3>
+        <div id="a2aList" class="space-y-2 text-xs"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 4: Exceptions & AUP -->
+<div id="panelAssuranceExc" class="hidden space-y-6">
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-4">
+      <h2 class="font-semibold text-slate-800">Grant Policy Exception / Waiver</h2>
+      <form id="excForm" class="space-y-3 text-sm">
+        <select id="excAsset" required class="w-full px-3 py-2 border border-slate-300 rounded-md"></select>
+        <input type="text" id="excTitle" required placeholder="Exception / Waiver Title" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+        <input type="text" id="excBu" placeholder="Business Unit (e.g. SG-CORP)" class="w-full px-3 py-2 border border-slate-300 rounded-md" />
+        <button type="submit" class="px-4 py-2 bg-amber-700 text-white rounded-md text-xs font-medium hover:bg-amber-800">+ Record Policy Exception</button>
+      </form>
+      <div class="pt-3 border-t border-slate-200">
+        <h3 class="font-semibold text-xs uppercase text-slate-500 mb-2">Policy Exceptions / Waivers</h3>
+        <div id="excList" class="space-y-2 text-xs"></div>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-4">
+      <h2 class="font-semibold text-slate-800">Record AUP &amp; Training Attestation</h2>
+      <form id="attForm" class="space-y-3 text-sm">
+        <div class="grid grid-cols-2 gap-3">
+          <input type="text" id="attPolicy" value="Acceptable AI Use Policy" required class="px-3 py-2 border border-slate-300 rounded-md" />
+          <input type="text" id="attBu" value="SG-CORP" placeholder="Business Unit" class="px-3 py-2 border border-slate-300 rounded-md" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <input type="text" id="attName" required placeholder="Staff Name" class="px-3 py-2 border border-slate-300 rounded-md" />
+          <input type="email" id="attEmail" required placeholder="Staff Email" class="px-3 py-2 border border-slate-300 rounded-md" />
+        </div>
+        <label class="flex items-center gap-2 text-xs">
+          <input type="checkbox" id="attTrain" checked />
+          <span>Mandatory AI Governance Training Completed</span>
+        </label>
+        <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md text-xs font-medium hover:bg-sky-800">+ Record Attestation</button>
+      </form>
+      <div class="pt-3 border-t border-slate-200">
+        <h3 class="font-semibold text-xs uppercase text-slate-500 mb-2">AUP Attestations</h3>
+        <div id="attList" class="space-y-2 text-xs"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/static/js/assurance.js?v=20261210c"></script>
 {% endblock %}
