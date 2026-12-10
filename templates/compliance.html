@@ -2,24 +2,39 @@
 {% block title %}Regulatory Readiness | Aegis{% endblock %}
 {% block page_title %}Regulatory Readiness{% endblock %}
 {% block content %}
-<div class="bg-white rounded-lg border border-slate-200 shadow-sm mb-6 overflow-x-auto">
-  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Supported Regulatory Frameworks</div>
-  <div id="fwCards" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 p-5"></div>
+<div class="space-y-6">
+  <!-- Clickable Framework Summary Cards -->
+  <div id="fwCards" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+
+  <!-- Framework Crosswalk & Gap Analysis -->
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm">
+    <div class="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="font-semibold text-base text-slate-900">Framework Crosswalk &amp; Gap Analysis</h2>
+        <p class="text-xs text-slate-500">
+          Trace regulatory requirements to Aegis controls and effectiveness test results.
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <select id="compFwSelect" aria-label="Filter by framework" class="px-3 py-1.5 border border-slate-300 rounded-md bg-white w-52">
+          <option value="ALL">All Frameworks</option>
+        </select>
+        <select id="compStatusSelect" aria-label="Filter by posture status" class="px-3 py-1.5 border border-slate-300 rounded-md bg-white w-48">
+          <option value="ALL">All Statuses</option>
+          <option value="GAP_UNMAPPED">Gaps: Unmapped Only</option>
+          <option value="GAP_INEFFECTIVE">Gaps: Ineffective Only</option>
+          <option value="PARTIAL_OR_UNTESTED">Untested / Partial</option>
+          <option value="COVERED">Covered &amp; Effective</option>
+        </select>
+        <button id="compExportCsvBtn" type="button" class="px-3 py-1.5 border border-slate-300 rounded-md bg-white text-slate-700 hover:bg-slate-50 font-medium">
+          Export Evidence Pack (CSV)
+        </button>
+      </div>
+    </div>
+
+    <div id="compFrameworksBody" class="p-5 space-y-6"></div>
+  </div>
 </div>
 
-<div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
-  <div class="px-5 py-3 border-b border-slate-200 font-semibold text-sm text-slate-800">Framework Requirements</div>
-  <table class="w-full text-sm text-left">
-    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-      <tr>
-        <th class="px-4 py-2.5">Code</th>
-        <th class="px-4 py-2.5">Requirement</th>
-        <th class="px-4 py-2.5">Description</th>
-      </tr>
-    </thead>
-    <tbody id="reqTable" class="divide-y divide-slate-100"></tbody>
-  </table>
-</div>
-
-<script src="/static/js/compliance.js"></script>
+<script src="/static/js/compliance.js?v=20261210e"></script>
 {% endblock %}

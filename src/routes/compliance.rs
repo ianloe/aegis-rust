@@ -61,10 +61,11 @@ pub async fn list_compliance(State(state): State<AppState>, jar: CookieJar) -> A
         Option<String>,
         String,
         String,
+        String,
     )> = sqlx::query_as(
         r#"
             SELECT cm.id, cm."controlId", cm."requirementId", cm.coverage::text, cm.notes,
-                   c."controlCode", c.title
+                   c."controlCode", c.title, c.effectiveness::text
             FROM "ControlMapping" cm
             JOIN "Control" c ON c.id = cm."controlId"
             "#,
@@ -81,7 +82,7 @@ pub async fn list_compliance(State(state): State<AppState>, jar: CookieJar) -> A
         })).collect::<Vec<_>>(),
         "mappings": mappings.into_iter().map(|m| json!({
             "id": m.0, "controlId": m.1, "requirementId": m.2, "coverage": m.3,
-            "notes": m.4, "controlCode": m.5, "controlTitle": m.6
+            "notes": m.4, "controlCode": m.5, "controlTitle": m.6, "effectiveness": m.7
         })).collect::<Vec<_>>(),
     }))
     .into_response())
