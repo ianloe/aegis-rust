@@ -856,7 +856,7 @@ pub async fn post_ai_insights(
         None => InsightScope::Executive,
     };
 
-    let user_rl = state.rate_limiter.check(
+    let user_rl = state.feature_rate_limiter.check(
         &format!("ai-insights-user:{}", session.id),
         10,
         60 * 60 * 1000,
@@ -872,7 +872,7 @@ pub async fn post_ai_insights(
     }
 
     let org_rl = state
-        .rate_limiter
+        .feature_rate_limiter
         .check("ai-insights-org", 200, 24 * 60 * 60 * 1000);
     if !org_rl.allowed {
         return Err(AppError::RateLimited {

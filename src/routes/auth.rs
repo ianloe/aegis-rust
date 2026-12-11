@@ -286,6 +286,7 @@ pub async fn login(
             .fetch_optional(&state.pool)
             .await?;
 
+            let user_exists = user_row.is_some();
             let valid_user = user_row.filter(|row| row.4 && verify_password(&password, &row.3));
 
             let Some((
@@ -316,48 +317,52 @@ pub async fn login(
                     },
                 )
                 .await?;
-                if let Some(ref ip_addr) = ip {
-                    let ip_email_rate = state.rate_limiter.check(
-                        &format!("login-fail:{normalized_email}:{ip_addr}"),
-                        10,
+                if user_exists {
+                    if let Some(ref ip_addr) = ip {
+                        let ip_email_rate = state.rate_limiter.check(
+                            &format!("login-fail:{normalized_email}:{ip_addr}"),
+                            10,
+                            15 * 60 * 1000,
+                        );
+                        if !ip_email_rate.allowed {
+                            return Err(AppError::RateLimited {
+                                message: format!(
+                                    "Too many failed sign-in attempts for this account from your address. Try again in {}s.",
+                                    ip_email_rate.retry_after_seconds
+                                ),
+                                retry_after_seconds: ip_email_rate.retry_after_seconds,
+                            });
+                        }
+                    }
+                    let email_failures = state.rate_limiter.record_hit(
+                        &format!("login-fail-delay:{normalized_email}"),
                         15 * 60 * 1000,
                     );
-                    if !ip_email_rate.allowed {
-                        return Err(AppError::RateLimited {
-                            message: format!(
-                                "Too many failed sign-in attempts for this account from your address. Try again in {}s.",
-                                ip_email_rate.retry_after_seconds
-                            ),
-                            retry_after_seconds: ip_email_rate.retry_after_seconds,
-                        });
+                    if email_failures == 10 {
+                        let _ = dispatch_alert(
+                            &state.pool,
+                            &state.config,
+                            DispatchAlertInput {
+                                event_type: "ACCOUNT_BRUTE_FORCE".to_string(),
+                                title: format!("Repeated failed sign-ins for {normalized_email}"),
+                                message: format!(
+                                    "Account {normalized_email} has experienced 10 failed sign-in attempts in 15 minutes."
+                                ),
+                                severity: "HIGH".to_string(),
+                                entity_type: Some("USER".to_string()),
+                                entity_id: Some(normalized_email.clone()),
+                            },
+                        )
+                        .await;
                     }
+                    // Progressive exponential delay capped at 30s (300ms * 2^(failures-1)).
+                    let delay_ms = (300u64
+                        .saturating_mul(1u64 << email_failures.saturating_sub(1).min(7)))
+                    .min(30_000);
+                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                } else {
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 }
-                let email_failures = state.rate_limiter.record_hit(
-                    &format!("login-fail-delay:{normalized_email}"),
-                    15 * 60 * 1000,
-                );
-                if email_failures == 10 {
-                    let _ = dispatch_alert(
-                        &state.pool,
-                        &state.config,
-                        DispatchAlertInput {
-                            event_type: "ACCOUNT_BRUTE_FORCE".to_string(),
-                            title: format!("Repeated failed sign-ins for {normalized_email}"),
-                            message: format!(
-                                "Account {normalized_email} has experienced 10 failed sign-in attempts in 15 minutes."
-                            ),
-                            severity: "HIGH".to_string(),
-                            entity_type: Some("USER".to_string()),
-                            entity_id: Some(normalized_email.clone()),
-                        },
-                    )
-                    .await;
-                }
-                // Progressive exponential delay capped at 30s (300ms * 2^(failures-1)).
-                let delay_ms = (300u64
-                    .saturating_mul(1u64 << email_failures.saturating_sub(1).min(7)))
-                .min(30_000);
-                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
                 return Err(AppError::Unauthorized(
                     "Invalid email or password.".to_string(),
                 ));

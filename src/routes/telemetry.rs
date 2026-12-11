@@ -373,7 +373,7 @@ pub async fn ingest_telemetry(
     .await?;
     if let Some(ref kid) = auth.key_id {
         let rl = state
-            .rate_limiter
+            .feature_rate_limiter
             .check(&format!("telemetry-key:{kid}"), 600, 60_000);
         if !rl.allowed {
             return Err(AppError::RateLimited {
@@ -554,7 +554,7 @@ pub async fn ingest_pydantic(
     .await?;
     if let Some(ref kid) = auth.key_id {
         let rl = state
-            .rate_limiter
+            .feature_rate_limiter
             .check(&format!("telemetry-key:{kid}"), 600, 60_000);
         if !rl.allowed {
             return Err(AppError::RateLimited {
@@ -708,7 +708,7 @@ pub async fn ingest_mcp_a2a(
     .await?;
     if let Some(ref kid) = auth.key_id {
         let rl = state
-            .rate_limiter
+            .feature_rate_limiter
             .check(&format!("telemetry-key:{kid}"), 600, 60_000);
         if !rl.allowed {
             return Err(AppError::RateLimited {

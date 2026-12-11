@@ -112,6 +112,7 @@ pub async fn setup_test_app() -> Option<(Router, PgPool, AppConfig)> {
         pool: pool.clone(),
         config: cfg.clone(),
         rate_limiter: Arc::new(RateLimiter::new()),
+        feature_rate_limiter: Arc::new(RateLimiter::new()),
     };
     let router = build_router(state);
     Some((router, pool, cfg))

@@ -59,12 +59,15 @@ async fn main() -> anyhow::Result<()> {
     seed_reference_config(&pool, &config).await?;
 
     let rate_limiter = Arc::new(RateLimiter::new());
+    let feature_rate_limiter = Arc::new(RateLimiter::new());
     let purge_limiter = rate_limiter.clone();
+    let purge_feature_limiter = feature_rate_limiter.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
             interval.tick().await;
             purge_limiter.purge_expired();
+            purge_feature_limiter.purge_expired();
         }
     });
 
@@ -72,6 +75,7 @@ async fn main() -> anyhow::Result<()> {
         pool,
         config: config.clone(),
         rate_limiter,
+        feature_rate_limiter,
     };
 
     let app = build_router(state);

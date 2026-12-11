@@ -8,4 +8,5 @@ pub struct AppState {
     pub pool: PgPool,
     pub config: AppConfig,
     pub rate_limiter: Arc<RateLimiter>,
+    pub feature_rate_limiter: Arc<RateLimiter>,
 }

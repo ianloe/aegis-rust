@@ -1,6 +1,6 @@
 use axum::http::HeaderMap;
 use dashmap::DashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use crate::config::AppConfig;
@@ -41,16 +41,33 @@ impl RateLimiter {
         }
     }
 
+    fn evict_one_if_full(&self, key: &str) {
+        if self.buckets.contains_key(key) || self.buckets.len() < self.max_buckets {
+            return;
+        }
+        self.purge_expired();
+        if self.buckets.len() < self.max_buckets {
+            return;
+        }
+        if let Some(evict_key) = self
+            .buckets
+            .iter()
+            .min_by_key(|entry| entry.value().reset_at)
+            .map(|entry| entry.key().clone())
+        {
+            self.buckets.remove(&evict_key);
+            tracing::warn!(
+                max_buckets = self.max_buckets,
+                "RateLimiter at capacity; evicted earliest-reset bucket"
+            );
+        }
+    }
+
     pub fn check(&self, key: &str, max_attempts: u32, window_ms: u64) -> RateLimitResult {
         let now = Instant::now();
         let window = Duration::from_millis(window_ms);
 
-        if !self.buckets.contains_key(key) && self.buckets.len() >= self.max_buckets {
-            return RateLimitResult {
-                allowed: false,
-                retry_after_seconds: 60,
-            };
-        }
+        self.evict_one_if_full(key);
 
         let mut entry = self.buckets.entry(key.to_string()).or_insert(Bucket {
             count: 0,
@@ -81,9 +98,7 @@ impl RateLimiter {
     pub fn record_hit(&self, key: &str, window_ms: u64) -> u32 {
         let now = Instant::now();
         let window = Duration::from_millis(window_ms);
-        if !self.buckets.contains_key(key) && self.buckets.len() >= self.max_buckets {
-            return u32::MAX;
-        }
+        self.evict_one_if_full(key);
         let mut entry = self.buckets.entry(key.to_string()).or_insert(Bucket {
             count: 0,
             reset_at: now + window,
@@ -112,6 +127,18 @@ impl RateLimiter {
             allowed: true,
             retry_after_seconds: 0,
         }
+    }
+
+    pub fn len(&self) -> usize {
+        self.buckets.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.buckets.is_empty()
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.buckets.contains_key(key)
     }
 
     /// Remove all buckets whose window has elapsed and return the number evicted.
@@ -145,17 +172,31 @@ pub fn parse_xff_client_ip(headers: &HeaderMap, trusted_proxy_hops: usize) -> Op
         .map(ToString::to_string)
 }
 
+/// Key IPv6 addresses by their `/64` prefix so rotating interface IDs cannot bypass limits.
+pub fn normalize_ip_for_rate_limit(ip_str: &str) -> String {
+    match ip_str.trim().parse::<IpAddr>() {
+        Ok(IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            let prefix = Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0);
+            format!("{prefix}/64")
+        }
+        Ok(IpAddr::V4(v4)) => v4.to_string(),
+        Err(_) => ip_str.trim().to_string(),
+    }
+}
+
 pub fn resolve_client_ip(
     headers: &HeaderMap,
     peer_addr: Option<SocketAddr>,
     cfg: &AppConfig,
 ) -> Option<String> {
-    if cfg.trust_proxy {
+    let raw = if cfg.trust_proxy {
         parse_xff_client_ip(headers, cfg.trusted_proxy_hops)
             .or_else(|| peer_addr.map(|a| a.ip().to_string()))
     } else {
         peer_addr.map(|a| a.ip().to_string())
-    }
+    };
+    raw.map(|ip| normalize_ip_for_rate_limit(&ip))
 }
 
 pub fn get_client_ip(headers: &HeaderMap, trust_proxy: bool) -> Option<String> {
