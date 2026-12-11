@@ -1410,11 +1410,10 @@ pub async fn passkey_login_options(
         .filter(|s| !s.is_empty());
 
     if let Some(ref email) = email_filter {
-        let email_rate = state.rate_limiter.check(
-            &format!("passkey-login-email:{email}"),
-            10,
-            5 * 60 * 1000,
-        );
+        let email_rate =
+            state
+                .rate_limiter
+                .check(&format!("passkey-login-email:{email}"), 10, 5 * 60 * 1000);
         if !email_rate.allowed {
             return Err(AppError::RateLimited {
                 message: format!(

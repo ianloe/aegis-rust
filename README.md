@@ -58,14 +58,16 @@ Aegis is engineered as a defence-in-depth governance platform with automated reg
 ## Testing
 
 ```bash
-cargo test
+TEST_DATABASE_URL="postgresql://aegisx:aegisx@127.0.0.1:5439/aegisx_test" \
+AEGIS_REQUIRE_DB_TESTS=true AEGIS_DEV_MODE=true cargo test --no-fail-fast
 ```
 
 ## Production hardening checklist
 
 - **TLS termination**: Terminate TLS at a reverse proxy (Caddy, Nginx, Cloudflare, or ALB) and leave `ALLOW_INSECURE_HTTP=false` so `__Host-aegisx_session` cookies (`Secure`, `HttpOnly`, `SameSite=Strict`) and `Strict-Transport-Security` headers are active. Set `APP_ORIGIN` to the canonical external `https://` origin.
 - **Reverse proxy & rate limiting**: When running behind a reverse proxy, set `TRUST_PROXY=true` and `TRUSTED_PROXY_HOPS` to the exact number of trusted proxy hops (default `1`) so `X-Forwarded-For` is parsed from the right. Keep `TRUST_PROXY=false` when directly exposed.
-- **Secrets & credentials**: Never set `AEGIS_DEV_MODE=true` in production. Generate distinct 32+ byte secrets (`openssl rand -hex 32`) for `SESSION_SECRET` and `ENCRYPTION_KEY`, configure a strong `DATABASE_URL` (preferring the least-privilege `aegis_app` role at runtime), and supply a strong `INITIAL_ADMIN_PASSWORD` (12+ characters).
+- **Least-privilege DB & secrets**: Never set `AEGIS_DEV_MODE=true` in production. Generate distinct 32+ byte secrets (`openssl rand -hex 32`) for `SESSION_SECRET` and `ENCRYPTION_KEY`, set `AEGIS_APP_DB_USER` / `AEGIS_APP_DB_PASSWORD` for the non-superuser runtime pool (`DATABASE_URL`) and `MIGRATION_DATABASE_URL` for schema migrations, supply a strong `INITIAL_ADMIN_PASSWORD` (12+ characters), and optionally enable `HIBP_RANGE_CHECK=true` for Have I Been Pwned k-anonymity password checks.
+- **Maker-checker & step-up auth**: Keep `GovernanceConfig.allowSelfApproval` set to `false` so approvers must differ from requesters; privileged admin actions (passkey management, creating/promoting `ADMIN`/`GOVERNANCE_OFFICE` users, BYO-AI config, alert webhook/Telegram targets, and wildcard/discovery telemetry keys) require step-up password + TOTP verification.
 - **Key rotation**: Add the retiring key to `ENCRYPTION_KEY_PREVIOUS` (comma-separated), set the new `ENCRYPTION_KEY`, run `aegis-rust reencrypt-secrets` to re-encrypt all stored TOTP secrets, AI API keys, and webhook URLs, then remove the old key from `ENCRYPTION_KEY_PREVIOUS`.
 - **Backups**: Back up both `postgres_data` (PostgreSQL database) and `evidence_uploads` (`UPLOAD_DIR`) on an encrypted, tested schedule.
 

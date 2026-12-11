@@ -59,7 +59,9 @@ pub fn validate_new_password(pw: &str, email: &str) -> Result<(), String> {
 
     let stem = lower_pw.trim_end_matches(|c: char| c.is_ascii_digit() || !c.is_alphabetic());
     if stem.len() >= 4 && list.contains(stem) {
-        return Err("Password is based on a common password. Choose a more unique password.".to_string());
+        return Err(
+            "Password is based on a common password. Choose a more unique password.".to_string(),
+        );
     }
 
     let unique_chars = lower_pw.chars().collect::<HashSet<_>>().len();
@@ -92,12 +94,7 @@ pub async fn check_hibp_range_if_enabled(pw: &str) -> Result<(), String> {
         .build()
         .map_err(|_| "Password breach check unavailable.".to_string())?;
 
-    let Ok(resp) = client
-        .get(&url)
-        .header("Add-Padding", "true")
-        .send()
-        .await
-    else {
+    let Ok(resp) = client.get(&url).header("Add-Padding", "true").send().await else {
         return Ok(());
     };
     if let Ok(body) = resp.text().await {

@@ -24,7 +24,9 @@ use crate::{
     models::{
         AaefDimension, AppraisalCycleType, ProfileCode, RoleCode, RuntimeGateStatus, Severity,
     },
-    rbac::{Permission, check_maker_checker, ensure_asset_read, ensure_asset_write, load_asset_scope},
+    rbac::{
+        Permission, check_maker_checker, ensure_asset_read, ensure_asset_write, load_asset_scope,
+    },
     state::AppState,
 };
 
