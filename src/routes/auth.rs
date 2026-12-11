@@ -1409,47 +1409,26 @@ pub async fn passkey_login_options(
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty());
 
-    let cred_rows: Vec<(Option<serde_json::Value>,)> = if let Some(ref email) = email_filter {
-        sqlx::query_as(
-            r#"
-            SELECT w."passkeyJson"
-            FROM "WebAuthnCredential" w
-            JOIN "User" u ON u.id = w."userId"
-            WHERE LOWER(u.email) = $1 AND u."isActive" = true AND w."passkeyJson" IS NOT NULL
-            "#,
-        )
-        .bind(email)
-        .fetch_all(&state.pool)
-        .await?
-    } else {
-        sqlx::query_as(
-            r#"
-            SELECT w."passkeyJson"
-            FROM "WebAuthnCredential" w
-            JOIN "User" u ON u.id = w."userId"
-            WHERE u."isActive" = true AND w."passkeyJson" IS NOT NULL
-            LIMIT 200
-            "#,
-        )
-        .fetch_all(&state.pool)
-        .await?
-    };
-
-    let passkeys: Vec<webauthn_rs::prelude::Passkey> = cred_rows
-        .into_iter()
-        .filter_map(|(v,)| v)
-        .filter_map(|v| serde_json::from_value::<webauthn_rs::prelude::Passkey>(v).ok())
-        .collect();
-
-    if passkeys.is_empty() {
-        return Err(AppError::BadRequest(
-            "No passkeys are registered for sign-in.".to_string(),
-        ));
+    if let Some(ref email) = email_filter {
+        let email_rate = state.rate_limiter.check(
+            &format!("passkey-login-email:{email}"),
+            10,
+            5 * 60 * 1000,
+        );
+        if !email_rate.allowed {
+            return Err(AppError::RateLimited {
+                message: format!(
+                    "Too many sign-in attempts. Try again in {}s.",
+                    email_rate.retry_after_seconds
+                ),
+                retry_after_seconds: email_rate.retry_after_seconds,
+            });
+        }
     }
 
     let webauthn = build_webauthn(&state.config)?;
     let (rcr, auth_state) = webauthn
-        .start_passkey_authentication(&passkeys)
+        .start_discoverable_authentication()
         .map_err(|e| AppError::Internal(anyhow::anyhow!("WebAuthn auth start failed: {e}")))?;
 
     let mut ch_bytes = [0u8; 24];
@@ -1518,7 +1497,7 @@ pub async fn passkey_login_verify(
         ));
     };
 
-    let auth_state: webauthn_rs::prelude::PasskeyAuthentication =
+    let auth_state: webauthn_rs::prelude::DiscoverableAuthentication =
         serde_json::from_value(state_json)
             .map_err(|_| AppError::Unauthorized("Invalid authentication state.".to_string()))?;
 
@@ -1578,8 +1557,9 @@ pub async fn passkey_login_verify(
         .map_err(|_| AppError::Unauthorized("Invalid stored passkey.".to_string()))?;
 
     let webauthn = build_webauthn(&state.config)?;
+    let disc_key: webauthn_rs::prelude::DiscoverableKey = passkey.clone().into();
     let auth_result = webauthn
-        .finish_passkey_authentication(&body.credential, &auth_state)
+        .finish_discoverable_authentication(&body.credential, auth_state, &[disc_key])
         .map_err(|_| AppError::Unauthorized("Passkey verification failed.".to_string()))?;
 
     passkey.update_credential(&auth_result);

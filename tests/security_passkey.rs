@@ -247,19 +247,37 @@ async fn test_passkey_registration_login_challenges_and_ownership() {
         .unwrap();
     assert_eq!(res_wrong_sid.status(), StatusCode::UNAUTHORIZED);
 
-    // 6. Unauthenticated passkey login options returns 400 when no passkeys are registered yet.
+    // 6. R2-M6: Unauthenticated passkey login options uses discoverable credentials
+    // (empty allowCredentials, 200 OK even for unknown emails / no passkeys, and per-email rate limit).
     let res_login_opt = app
         .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
                 .uri("/api/auth/passkey/login/options")
-                .body(Body::empty())
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "email": format!("nonexistent-{suffix}@example.com") }).to_string(),
+                ))
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(res_login_opt.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(res_login_opt.status(), StatusCode::OK);
+    let login_opt_json: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(res_login_opt.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let allow_creds = login_opt_json["publicKey"]["allowCredentials"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        allow_creds.is_empty(),
+        "allowCredentials must be empty for discoverable passkey authentication"
+    );
 
     // 7. Ownership and step-up check on DELETE /api/auth/passkey.
     let cred_id = uuid::Uuid::new_v4().to_string();

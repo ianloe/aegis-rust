@@ -38,7 +38,7 @@ axum-extra = { version = "0.10", features = ["cookie"] }
 time = "0.3"
 bytes = "1"
 infer = "0.19"
-webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
+webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation", "conditional-ui"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [dev-dependencies]
