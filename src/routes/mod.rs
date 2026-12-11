@@ -330,7 +330,17 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/api/admin/business-units",
-            get(admin_and_ai::list_business_units).post(admin_and_ai::create_business_unit),
+            get(admin_and_ai::list_business_units)
+                .post(admin_and_ai::create_business_unit)
+                .patch(admin_and_ai::patch_business_unit)
+                .delete(admin_and_ai::delete_business_unit),
+        )
+        .route(
+            "/api/admin/asset-types",
+            get(admin_and_ai::list_asset_types)
+                .post(admin_and_ai::create_asset_type)
+                .patch(admin_and_ai::patch_asset_type)
+                .delete(admin_and_ai::delete_asset_type),
         )
         .route(
             "/api/alerts",

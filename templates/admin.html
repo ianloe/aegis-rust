@@ -2,22 +2,24 @@
 {% block title %}Admin Config | Aegis{% endblock %}
 {% block page_title %}Admin Config{% endblock %}
 {% block content %}
-<p class="text-sm text-slate-600 mb-5">Edit risk appetite thresholds, financial defaults, BYO-AI provider settings, users, business units, alerts, and telemetry keys without code changes.</p>
+<p class="text-sm text-slate-600 mb-5">Configure governance parameters, business units, AI asset types, FRAME criteria, AAEF profile rules, users, alerts &amp; telemetry keys, and BYO-AI provider settings.</p>
 
 <div id="adminToast" class="hidden mb-4 px-4 py-2.5 rounded-md text-sm font-medium"></div>
 
-<!-- Tabs -->
-<div class="flex flex-wrap gap-2 border-b border-slate-200 mb-6 text-sm">
-  <button type="button" data-tab="thresholds" id="tab-btn-thresholds" class="tab-btn px-4 py-2 font-medium border-b-2 border-sky-700 text-sky-700">Thresholds &amp; Cadence</button>
-  <button type="button" data-tab="ai" id="tab-btn-ai" class="tab-btn px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">BYO-AI Insights</button>
-  <button type="button" data-tab="users" id="tab-btn-users" class="tab-btn px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">Users &amp; Roles</button>
-  <button type="button" data-tab="bus" id="tab-btn-bus" class="tab-btn px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">Business Units</button>
-  <button type="button" data-tab="rubrics" id="tab-btn-rubrics" class="tab-btn px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">FRAME &amp; AAEF Rules</button>
-  <a href="/integrations" class="px-4 py-2 font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900">Alerts &amp; Integrations &rarr;</a>
+<!-- 8 Tabs matching AegisX -->
+<div class="flex flex-wrap gap-2 border-b border-slate-200 pb-3 mb-6 text-xs">
+  <button type="button" data-tab="params" id="tab-btn-params" class="tab-btn px-3 py-1.5 rounded-md font-medium bg-slate-900 text-white">Parameters &amp; Appetite</button>
+  <button type="button" data-tab="business-units" id="tab-btn-business-units" class="tab-btn px-3 py-1.5 rounded-md font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Business Units</button>
+  <button type="button" data-tab="asset-types" id="tab-btn-asset-types" class="tab-btn px-3 py-1.5 rounded-md font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Asset Types</button>
+  <button type="button" data-tab="frame" id="tab-btn-frame" class="tab-btn px-3 py-1.5 rounded-md font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">FRAME Criteria &amp; Rubrics</button>
+  <button type="button" data-tab="aaef" id="tab-btn-aaef" class="tab-btn px-3 py-1.5 rounded-md font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">AAEF Profile Rules</button>
+  <button type="button" data-tab="users" id="tab-btn-users" class="tab-btn px-3 py-1.5 rounded-md font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Users &amp; Roles</button>
+  <button type="button" data-tab="integrations" id="tab-btn-integrations" class="tab-btn px-3 py-1.5 rounded-md font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">Alerts &amp; Integrations</button>
+  <button type="button" data-tab="ai-insights" id="tab-btn-ai-insights" class="tab-btn px-3 py-1.5 rounded-md font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">AI Insights (BYO LLM)</button>
 </div>
 
-<!-- Tab 1: Thresholds & Cadence -->
-<div id="tab-thresholds" class="tab-panel grid grid-cols-1 lg:grid-cols-2 gap-6">
+<!-- Tab 1: Parameters & Appetite -->
+<div id="tab-params" class="tab-panel grid grid-cols-1 lg:grid-cols-2 gap-6">
   <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
     <h2 class="font-semibold text-slate-800 mb-1">Risk Appetite Thresholds</h2>
     <p class="text-xs text-slate-500 mb-4">Residual risk score thresholds (Likelihood &times; Impact, 1 to 25) triggering appetite breach alerts.</p>
@@ -67,30 +69,215 @@
     </form>
   </div>
 
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm lg:col-span-2">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
     <h2 class="font-semibold text-slate-800 mb-1">Governance Cadence</h2>
     <p class="text-xs text-slate-500 mb-4">Role review expiry and AAEF improvement trajectory delta thresholds.</p>
-    <form id="cadenceForm" class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end text-sm">
-      <div>
-        <label class="block text-xs font-medium text-slate-600 mb-1">Role Review Max Age (Days)</label>
-        <input type="number" id="cadRoleDays" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="180" />
+    <form id="cadenceForm" class="space-y-3 text-sm">
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Role Review Max Age (Days)</label>
+          <input type="number" id="cadRoleDays" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="180" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Trajectory Delta Threshold</label>
+          <input type="number" step="0.05" id="cadDelta" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="0.25" />
+        </div>
       </div>
-      <div>
-        <label class="block text-xs font-medium text-slate-600 mb-1">Trajectory Delta Threshold</label>
-        <input type="number" step="0.05" id="cadDelta" class="w-full px-3 py-2 border border-slate-300 rounded-md" value="0.25" />
-      </div>
-      <div>
-        <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">Save Governance Cadence</button>
-      </div>
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">Save Governance Cadence</button>
+    </form>
+  </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-1">Maker-Checker Separation</h2>
+    <p class="text-xs text-slate-500 mb-4">Require approvers to be different from requesters across stage gates, AAEF sign-offs, breach closures, and exceptions.</p>
+    <form id="selfApprovalForm" class="space-y-3 text-sm">
+      <label class="flex items-center gap-2 font-medium text-slate-700">
+        <input type="checkbox" id="allowSelfApprovalChk" class="rounded border-slate-300" />
+        <span>Allow Self-Approval (audited as SELF_APPROVED)</span>
+      </label>
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">Save Maker-Checker Setting</button>
     </form>
   </div>
 </div>
 
-<!-- Tab 2: BYO-AI Insights -->
-<div id="tab-ai" class="tab-panel hidden">
+<!-- Tab 2: Business Units -->
+<div id="tab-business-units" class="tab-panel hidden space-y-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-1">Add Business Unit</h2>
+    <p class="text-xs text-slate-500 mb-3">Create an organisational business unit for AI asset ownership, risk grouping, and user scoping.</p>
+    <form id="createBuForm" class="grid grid-cols-1 md:grid-cols-5 gap-3 text-sm">
+      <input type="text" id="buCode" required placeholder="Code (e.g. SG-FIN)" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="text" id="buName" required placeholder="Business Unit Name" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="text" id="buCountry" required placeholder="Country" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="text" id="buHead" placeholder="Head / Lead Name (optional)" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">Add Business Unit</button>
+    </form>
+  </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <div class="px-5 py-4 border-b border-slate-200">
+      <h2 class="font-semibold text-slate-800 text-sm">Registered Business Units (<span id="buCountLabel">0</span>)</h2>
+      <p class="text-xs text-slate-500">Edit details inline and click Save. Business units with assigned AI assets or users must be reassigned before removal.</p>
+    </div>
+    <table class="w-full text-xs text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
+        <tr>
+          <th class="px-4 py-3">Code</th>
+          <th class="px-4 py-3">Name</th>
+          <th class="px-4 py-3">Country</th>
+          <th class="px-4 py-3">Head / Lead</th>
+          <th class="px-4 py-3">Assets</th>
+          <th class="px-4 py-3">Users</th>
+          <th class="px-4 py-3">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="buTableBody" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Tab 3: Asset Types -->
+<div id="tab-asset-types" class="tab-panel hidden space-y-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-1">Add AI Asset Type</h2>
+    <p class="text-xs text-slate-500 mb-3">Create custom AI asset categories shown in the AI Asset Register dropdown.</p>
+    <form id="createAssetTypeForm" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
+      <input type="text" id="atCode" required placeholder="Code (e.g. VOICE_AGENT)" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="text" id="atLabel" required placeholder="Display Label (e.g. Voice Agent)" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">Add Asset Type</button>
+    </form>
+  </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <div class="px-5 py-4 border-b border-slate-200">
+      <h2 class="font-semibold text-slate-800 text-sm">Configured AI Asset Types</h2>
+      <p class="text-xs text-slate-500">Rename display labels or remove unused types. Types linked to existing AI assets cannot be removed.</p>
+    </div>
+    <table class="w-full text-xs text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
+        <tr>
+          <th class="px-4 py-3">Code</th>
+          <th class="px-4 py-3">Display Label</th>
+          <th class="px-4 py-3">Linked Assets</th>
+          <th class="px-4 py-3">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="assetTypesTableBody" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Tab 4: FRAME Criteria & Rubrics -->
+<div id="tab-frame" class="tab-panel hidden space-y-4">
+  <div id="criteriaList" class="space-y-4"></div>
+</div>
+
+<!-- Tab 5: AAEF Profile Rules -->
+<div id="tab-aaef" class="tab-panel hidden">
+  <div id="profilesList" class="grid grid-cols-1 lg:grid-cols-2 gap-4"></div>
+</div>
+
+<!-- Tab 6: Users & Roles -->
+<div id="tab-users" class="tab-panel hidden space-y-6">
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+    <div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
+      <div class="font-semibold text-slate-900 mb-1">Administrator</div>
+      <p class="text-slate-600">Full system configuration, user &amp; BU management, AI provider keys, and telemetry keys.</p>
+    </div>
+    <div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
+      <div class="font-semibold text-slate-900 mb-1">Editors (Governance Office, Asset Owner, Assessor)</div>
+      <p class="text-slate-600">Register assets, run FRAME/AAEF appraisals, manage risks/controls, and triage Shadow AI.</p>
+    </div>
+    <div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
+      <div class="font-semibold text-slate-900 mb-1">Viewers (Executive, Auditor)</div>
+      <p class="text-slate-600">Read-only portfolio oversight, Board Pack PDF export, compliance posture, and audit log inspection.</p>
+    </div>
+  </div>
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-800 mb-3">Create User</h2>
+    <form id="createUserForm" class="grid grid-cols-1 md:grid-cols-6 gap-3 text-sm">
+      <input type="text" id="uName" required placeholder="Full Name" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="email" id="uEmail" required placeholder="Email" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="password" id="uPass" required placeholder="Initial Password (12+ chars)" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <select id="uRole" class="px-3 py-2 border border-slate-300 rounded-md">
+        <option value="ASSET_OWNER">Asset Owner</option>
+        <option value="ASSESSOR">Assessor</option>
+        <option value="GOVERNANCE_OFFICE">Governance Office</option>
+        <option value="ADMIN">Admin</option>
+        <option value="EXECUTIVE">Executive</option>
+        <option value="AUDITOR">Auditor</option>
+      </select>
+      <select id="uBu" class="px-3 py-2 border border-slate-300 rounded-md">
+        <option value="">All / No BU</option>
+      </select>
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">+ Add User</button>
+    </form>
+  </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
+    <table class="w-full text-sm text-left">
+      <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+        <tr>
+          <th class="px-4 py-3">Name</th>
+          <th class="px-4 py-3">Email</th>
+          <th class="px-4 py-3">Role</th>
+          <th class="px-4 py-3">Status</th>
+          <th class="px-4 py-3">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="usersTableBody" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Tab 7: Alerts & Integrations -->
+<div id="tab-integrations" class="tab-panel hidden space-y-6">
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-4">
+    <div class="flex items-center justify-between">
+      <div>
+        <h2 class="font-semibold text-slate-800 text-sm">Alert Rules &amp; Channels</h2>
+        <p class="text-xs text-slate-500">Configure In-App, Webhook, or Telegram alerts. Changing webhook or Telegram targets requires step-up authentication.</p>
+      </div>
+      <button type="button" id="runDigestBtn" class="px-3 py-1.5 bg-slate-900 text-white rounded text-xs font-medium hover:bg-slate-800">Run Digest Check</button>
+    </div>
+    <div id="adminAlertRulesList" class="space-y-3"></div>
+  </div>
+
+  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-4">
+    <div>
+      <h2 class="font-semibold text-slate-800 text-sm">Telemetry &amp; Discovery API Keys</h2>
+      <p class="text-xs text-slate-500">Create scoped Bearer keys for runtime telemetry, Pydantic, MCP/A2A, and Shadow AI discovery.</p>
+    </div>
+    <form id="adminCreateKeyForm" class="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+      <input type="text" id="akName" required placeholder="Key Name (e.g. Prod Agent)" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="text" id="akAssets" required placeholder="Asset Codes (comma-separated or *)" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <input type="number" id="akDays" min="1" max="365" value="90" placeholder="Expires (days)" class="px-3 py-2 border border-slate-300 rounded-md" />
+      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 font-medium">Create Telemetry Key</button>
+    </form>
+    <div id="adminNewKeyBox" class="hidden p-3 bg-emerald-50 border border-emerald-200 rounded text-xs font-mono text-emerald-900"></div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs text-left">
+        <thead class="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
+          <tr>
+            <th class="px-4 py-2.5">Name</th>
+            <th class="px-4 py-2.5">Prefix</th>
+            <th class="px-4 py-2.5">Allowed Assets</th>
+            <th class="px-4 py-2.5">Scopes</th>
+            <th class="px-4 py-2.5">Status</th>
+            <th class="px-4 py-2.5">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="adminKeysTableBody" class="divide-y divide-slate-100"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 8: AI Insights (BYO LLM) -->
+<div id="tab-ai-insights" class="tab-panel hidden">
   <div class="bg-white rounded-lg border border-slate-200 p-6 shadow-sm max-w-2xl">
     <h2 class="font-semibold text-slate-800 mb-1">Bring Your Own AI (BYO-AI) Provider</h2>
-    <p class="text-xs text-slate-500 mb-4">Configure OpenRouter, Google Gemini, Anthropic Claude, OpenAI, or a Custom OpenAI-compatible endpoint (Ollama, LiteLLM, vLLM). API keys are encrypted at rest with AES-256-GCM.</p>
+    <p class="text-xs text-slate-500 mb-4">Configure OpenRouter, Google Gemini, Anthropic Claude, OpenAI, or a Custom OpenAI-compatible endpoint. API keys are encrypted at rest with AES-256-GCM. Saving requires step-up authentication.</p>
     <form id="aiConfigForm" class="space-y-4 text-sm">
       <label class="flex items-center gap-2 font-medium text-slate-700">
         <input type="checkbox" id="aiEnabled" class="rounded border-slate-300" />
@@ -129,95 +316,5 @@
   </div>
 </div>
 
-<!-- Tab 3: Users & Roles -->
-<div id="tab-users" class="tab-panel hidden space-y-6">
-  <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-    <div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
-      <div class="font-semibold text-slate-900 mb-1">Administrator</div>
-      <p class="text-slate-600">Full system configuration, user &amp; BU management, AI provider keys, and telemetry keys.</p>
-    </div>
-    <div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
-      <div class="font-semibold text-slate-900 mb-1">Editors (Governance Office, Asset Owner, Assessor)</div>
-      <p class="text-slate-600">Register assets, run FRAME/AAEF appraisals, manage risks/controls, and triage Shadow AI.</p>
-    </div>
-    <div class="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
-      <div class="font-semibold text-slate-900 mb-1">Viewers (Executive, Auditor)</div>
-      <p class="text-slate-600">Read-only portfolio oversight, Board Pack PDF export, compliance posture, and audit log inspection.</p>
-    </div>
-  </div>
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-3">Create User</h2>
-    <form id="createUserForm" class="grid grid-cols-1 md:grid-cols-5 gap-3 text-sm">
-      <input type="text" id="uName" required placeholder="Full Name" class="px-3 py-2 border border-slate-300 rounded-md" />
-      <input type="email" id="uEmail" required placeholder="Email" class="px-3 py-2 border border-slate-300 rounded-md" />
-      <input type="password" id="uPass" required placeholder="Initial Password" class="px-3 py-2 border border-slate-300 rounded-md" />
-      <select id="uRole" class="px-3 py-2 border border-slate-300 rounded-md">
-        <option value="ASSET_OWNER">Asset Owner</option>
-        <option value="ASSESSOR">Assessor</option>
-        <option value="GOVERNANCE_OFFICE">Governance Office</option>
-        <option value="ADMIN">Admin</option>
-        <option value="EXECUTIVE">Executive</option>
-        <option value="AUDITOR">Auditor</option>
-      </select>
-      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">+ Add User</button>
-    </form>
-  </div>
-
-  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
-    <table class="w-full text-sm text-left">
-      <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-        <tr>
-          <th class="px-4 py-3">Name</th>
-          <th class="px-4 py-3">Email</th>
-          <th class="px-4 py-3">Role</th>
-          <th class="px-4 py-3">Status</th>
-          <th class="px-4 py-3">Actions</th>
-        </tr>
-      </thead>
-      <tbody id="usersTableBody" class="divide-y divide-slate-100"></tbody>
-    </table>
-  </div>
-</div>
-
-<!-- Tab 4: Business Units -->
-<div id="tab-bus" class="tab-panel hidden space-y-6">
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-3">Add Business Unit</h2>
-    <form id="createBuForm" class="grid grid-cols-1 md:grid-cols-5 gap-3 text-sm">
-      <input type="text" id="buCode" required placeholder="Code (e.g. SG-FIN)" class="px-3 py-2 border border-slate-300 rounded-md" />
-      <input type="text" id="buName" required placeholder="Business Unit Name" class="px-3 py-2 border border-slate-300 rounded-md" />
-      <input type="text" id="buCountry" required placeholder="Country" class="px-3 py-2 border border-slate-300 rounded-md" />
-      <input type="text" id="buHead" placeholder="Head Name" class="px-3 py-2 border border-slate-300 rounded-md" />
-      <button type="submit" class="px-4 py-2 bg-sky-700 text-white rounded-md hover:bg-sky-800 text-xs font-medium">+ Add BU</button>
-    </form>
-  </div>
-
-  <div class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-x-auto">
-    <table class="w-full text-sm text-left">
-      <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-        <tr>
-          <th class="px-4 py-3">Code</th>
-          <th class="px-4 py-3">Name</th>
-          <th class="px-4 py-3">Country</th>
-          <th class="px-4 py-3">Head</th>
-        </tr>
-      </thead>
-      <tbody id="buTableBody" class="divide-y divide-slate-100"></tbody>
-    </table>
-  </div>
-</div>
-
-<!-- Tab 5: FRAME & AAEF Rules -->
-<div id="tab-rubrics" class="tab-panel hidden space-y-6">
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-3">AAEF Performance Profiles</h2>
-    <div id="profilesList" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
-  </div>
-  <div class="bg-white rounded-lg border border-slate-200 p-5 shadow-sm">
-    <h2 class="font-semibold text-slate-800 mb-3">FRAME Maturity Criteria (0 - 4)</h2>
-    <div id="criteriaList" class="space-y-3"></div>
-  </div>
-</div>
-
-<script src="/static/js/admin.js?v=20261210e"></script>
+<script src="/static/js/admin.js?v=20261211a"></script>
 {% endblock %}

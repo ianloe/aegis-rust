@@ -1,6 +1,6 @@
 use axum::{
     Json,
-    extract::State,
+    extract::{Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -48,37 +48,38 @@ pub async fn get_admin_config(
     .fetch_all(&state.pool)
     .await?;
 
-    let criteria: Vec<(String, String, String, String, Value, bool)> = sqlx::query_as(
-        r#"SELECT id, dimension::text, code, title, "rubricJson", "isPlaceholder" FROM "FrameCriterion" ORDER BY "sortOrder" ASC"#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    let criteria: Vec<(String, String, String, String, String, Value, bool, bool)> =
+        sqlx::query_as(
+            r#"SELECT id, dimension::text, code, title, description, "rubricJson", "isPlaceholder", "isActive" FROM "FrameCriterion" ORDER BY "sortOrder" ASC"#,
+        )
+        .fetch_all(&state.pool)
+        .await?;
 
-    let profiles: Vec<(String, String, String, String, Value, bool)> = sqlx::query_as(
-        r#"SELECT id, code::text, name, "governanceConsequence", "ruleConfigJson", "isPlaceholder" FROM "PerformanceProfile" ORDER BY "sortOrder" ASC"#,
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    let profiles: Vec<(String, String, String, String, String, String, Value, bool)> =
+        sqlx::query_as(
+            r#"SELECT id, code::text, name, description, "governanceConsequence", "requiredAction", "ruleConfigJson", "isPlaceholder" FROM "PerformanceProfile" ORDER BY "sortOrder" ASC"#,
+        )
+        .fetch_all(&state.pool)
+        .await?;
 
     Ok(Json(json!({
         "configs": configs.into_iter().map(|c| json!({ "key": c.0, "valueJson": c.1, "description": c.2 })).collect::<Vec<_>>(),
-        "criteria": criteria.into_iter().map(|c| json!({ "id": c.0, "dimension": c.1, "code": c.2, "title": c.3, "rubricJson": c.4, "isPlaceholder": c.5 })).collect::<Vec<_>>(),
-        "profiles": profiles.into_iter().map(|p| json!({ "id": p.0, "code": p.1, "name": p.2, "governanceConsequence": p.3, "ruleConfigJson": p.4, "isPlaceholder": p.5 })).collect::<Vec<_>>(),
+        "criteria": criteria.into_iter().map(|c| json!({
+            "id": c.0, "dimension": c.1, "code": c.2, "title": c.3,
+            "description": c.4, "rubricJson": c.5, "isPlaceholder": c.6, "isActive": c.7
+        })).collect::<Vec<_>>(),
+        "profiles": profiles.into_iter().map(|p| json!({
+            "id": p.0, "code": p.1, "name": p.2, "description": p.3,
+            "governanceConsequence": p.4, "requiredAction": p.5, "ruleConfigJson": p.6, "isPlaceholder": p.7
+        })).collect::<Vec<_>>(),
     }))
     .into_response())
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PatchConfigBody {
-    pub key: String,
-    pub value_json: Value,
 }
 
 pub async fn patch_admin_config(
     State(state): State<AppState>,
     jar: CookieJar,
-    Json(body): Json<PatchConfigBody>,
+    Json(body): Json<Value>,
 ) -> AppResult<Response> {
     let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
@@ -89,37 +90,260 @@ pub async fn patch_admin_config(
     )
     .await?;
 
+    let patch_type = body
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("GOVERNANCE_CONFIG");
+
     let mut tx = state.pool.begin().await?;
-    let before: Option<(Value,)> =
-        sqlx::query_as(r#"SELECT "valueJson" FROM "GovernanceConfig" WHERE key = $1 FOR UPDATE"#)
-            .bind(&body.key)
+
+    match patch_type {
+        "GOVERNANCE_CONFIG" => {
+            let key = body
+                .get("key")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| AppError::BadRequest("Config key is required.".to_string()))?;
+            if key == AI_PROVIDER_CONFIG_KEY {
+                return Err(AppError::BadRequest(
+                    "AI provider settings must be updated via /api/ai/config.".to_string(),
+                ));
+            }
+            let value_json = body
+                .get("valueJson")
+                .cloned()
+                .ok_or_else(|| AppError::BadRequest("valueJson is required.".to_string()))?;
+
+            let before: Option<(Value,)> = sqlx::query_as(
+                r#"SELECT "valueJson" FROM "GovernanceConfig" WHERE key = $1 FOR UPDATE"#,
+            )
+            .bind(key)
             .fetch_optional(&mut *tx)
             .await?;
 
-    sqlx::query(
-        r#"UPDATE "GovernanceConfig" SET "valueJson" = $1, "updatedById" = $2, "updatedAt" = NOW() WHERE key = $3"#,
-    )
-    .bind(&body.value_json)
-    .bind(&session.id)
-    .bind(&body.key)
-    .execute(&mut *tx)
-    .await?;
+            if before.is_none() {
+                sqlx::query(
+                    r#"INSERT INTO "GovernanceConfig" (id, key, "valueJson", description, "updatedById", "updatedAt") VALUES ($1, $2, $3, '', $4, NOW())"#,
+                )
+                .bind(uuid::Uuid::new_v4().to_string())
+                .bind(key)
+                .bind(&value_json)
+                .bind(&session.id)
+                .execute(&mut *tx)
+                .await?;
+            } else {
+                sqlx::query(
+                    r#"UPDATE "GovernanceConfig" SET "valueJson" = $1, "updatedById" = $2, "updatedAt" = NOW() WHERE key = $3"#,
+                )
+                .bind(&value_json)
+                .bind(&session.id)
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+            }
 
-    append_audit_in_tx(
-        &mut tx,
-        AuditInput {
-            actor_id: Some(session.id),
-            actor_email: session.email,
-            action: "CONFIG_UPDATED".to_string(),
-            entity_type: "GOVERNANCE_CONFIG".to_string(),
-            entity_id: body.key,
-            before_state: before.map(|b| b.0),
-            after_state: Some(body.value_json),
-        },
-    )
-    .await?;
+            append_audit_in_tx(
+                &mut tx,
+                AuditInput {
+                    actor_id: Some(session.id),
+                    actor_email: session.email,
+                    action: "CONFIG_UPDATED".to_string(),
+                    entity_type: "GOVERNANCE_CONFIG".to_string(),
+                    entity_id: key.to_string(),
+                    before_state: before.map(|b| b.0),
+                    after_state: Some(value_json),
+                },
+            )
+            .await?;
+        }
+        "FRAME_CRITERION" => {
+            let id = body
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| AppError::BadRequest("Criterion id is required.".to_string()))?;
+            let title = body
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| s.len() >= 2)
+                .ok_or_else(|| {
+                    AppError::BadRequest(
+                        "Criterion title must be at least 2 characters.".to_string(),
+                    )
+                })?;
+            let description = body
+                .get("description")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| s.len() >= 2)
+                .ok_or_else(|| {
+                    AppError::BadRequest(
+                        "Criterion description must be at least 2 characters.".to_string(),
+                    )
+                })?;
+            let rubric_json = body
+                .get("rubricJson")
+                .cloned()
+                .ok_or_else(|| AppError::BadRequest("rubricJson is required.".to_string()))?;
+
+            let before: Option<(String, String, Value, bool, bool)> = sqlx::query_as(
+                r#"SELECT title, description, "rubricJson", "isPlaceholder", "isActive" FROM "FrameCriterion" WHERE id = $1 FOR UPDATE"#,
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some((prev_title, prev_desc, prev_rubric, prev_placeholder, prev_active)) = before
+            else {
+                return Err(AppError::NotFound("FRAME criterion not found.".to_string()));
+            };
+
+            let next_placeholder = body
+                .get("isPlaceholder")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(prev_placeholder);
+            let next_active = body
+                .get("isActive")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(prev_active);
+
+            sqlx::query(
+                r#"
+                UPDATE "FrameCriterion"
+                SET title = $1, description = $2, "rubricJson" = $3, "isPlaceholder" = $4, "isActive" = $5
+                WHERE id = $6
+                "#,
+            )
+            .bind(title)
+            .bind(description)
+            .bind(&rubric_json)
+            .bind(next_placeholder)
+            .bind(next_active)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+
+            append_audit_in_tx(
+                &mut tx,
+                AuditInput {
+                    actor_id: Some(session.id),
+                    actor_email: session.email,
+                    action: "UPDATE_FRAME_CRITERION".to_string(),
+                    entity_type: "FRAME_CRITERION".to_string(),
+                    entity_id: id.to_string(),
+                    before_state: Some(json!({
+                        "title": prev_title,
+                        "description": prev_desc,
+                        "rubricJson": prev_rubric,
+                        "isPlaceholder": prev_placeholder,
+                        "isActive": prev_active,
+                    })),
+                    after_state: Some(json!({
+                        "title": title,
+                        "description": description,
+                        "rubricJson": rubric_json,
+                        "isPlaceholder": next_placeholder,
+                        "isActive": next_active,
+                    })),
+                },
+            )
+            .await?;
+        }
+        "PERFORMANCE_PROFILE" => {
+            let id = body
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| AppError::BadRequest("Profile id is required.".to_string()))?;
+            let consequence = body
+                .get("governanceConsequence")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| s.len() >= 2)
+                .ok_or_else(|| {
+                    AppError::BadRequest(
+                        "Governance consequence must be at least 2 characters.".to_string(),
+                    )
+                })?;
+            let required_action = body
+                .get("requiredAction")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| s.len() >= 2)
+                .ok_or_else(|| {
+                    AppError::BadRequest(
+                        "Required action must be at least 2 characters.".to_string(),
+                    )
+                })?;
+            let rule_config_json = body
+                .get("ruleConfigJson")
+                .cloned()
+                .ok_or_else(|| AppError::BadRequest("ruleConfigJson is required.".to_string()))?;
+
+            let before: Option<(String, String, Value, bool)> = sqlx::query_as(
+                r#"SELECT "governanceConsequence", "requiredAction", "ruleConfigJson", "isPlaceholder" FROM "PerformanceProfile" WHERE id = $1 FOR UPDATE"#,
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some((prev_cons, prev_act, prev_rule, prev_placeholder)) = before else {
+                return Err(AppError::NotFound(
+                    "Performance profile not found.".to_string(),
+                ));
+            };
+            let next_placeholder = body
+                .get("isPlaceholder")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(prev_placeholder);
+
+            sqlx::query(
+                r#"
+                UPDATE "PerformanceProfile"
+                SET "governanceConsequence" = $1, "requiredAction" = $2, "ruleConfigJson" = $3, "isPlaceholder" = $4
+                WHERE id = $5
+                "#,
+            )
+            .bind(consequence)
+            .bind(required_action)
+            .bind(&rule_config_json)
+            .bind(next_placeholder)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+
+            append_audit_in_tx(
+                &mut tx,
+                AuditInput {
+                    actor_id: Some(session.id),
+                    actor_email: session.email,
+                    action: "UPDATE_PERFORMANCE_PROFILE".to_string(),
+                    entity_type: "PERFORMANCE_PROFILE".to_string(),
+                    entity_id: id.to_string(),
+                    before_state: Some(json!({
+                        "governanceConsequence": prev_cons,
+                        "requiredAction": prev_act,
+                        "ruleConfigJson": prev_rule,
+                        "isPlaceholder": prev_placeholder,
+                    })),
+                    after_state: Some(json!({
+                        "governanceConsequence": consequence,
+                        "requiredAction": required_action,
+                        "ruleConfigJson": rule_config_json,
+                        "isPlaceholder": next_placeholder,
+                    })),
+                },
+            )
+            .await?;
+        }
+        _ => {
+            return Err(AppError::BadRequest(
+                "Invalid configuration patch type.".to_string(),
+            ));
+        }
+    }
+
     tx.commit().await?;
-
     Ok(Json(json!({ "ok": true })).into_response())
 }
 
@@ -468,15 +692,22 @@ pub async fn list_business_units(
     )
     .await?;
 
-    let rows: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
-        r#"SELECT id, code, name, country, "headName" FROM "BusinessUnit" ORDER BY code ASC"#,
+    let rows: Vec<(String, String, String, String, Option<String>, i64, i64)> = sqlx::query_as(
+        r#"
+        SELECT bu.id, bu.code, bu.name, bu.country, bu."headName",
+               (SELECT COUNT(*) FROM "AIAsset" a WHERE a."businessUnitId" = bu.id),
+               (SELECT COUNT(*) FROM "User" u WHERE u."businessUnitId" = bu.id)
+        FROM "BusinessUnit" bu
+        ORDER BY bu.name ASC
+        "#,
     )
     .fetch_all(&state.pool)
     .await?;
 
     Ok(Json(json!({
         "businessUnits": rows.into_iter().map(|r| json!({
-            "id": r.0, "code": r.1, "name": r.2, "country": r.3, "headName": r.4
+            "id": r.0, "code": r.1, "name": r.2, "country": r.3, "headName": r.4,
+            "_count": { "assets": r.5, "users": r.6 }
         })).collect::<Vec<_>>()
     }))
     .into_response())
@@ -505,14 +736,37 @@ pub async fn create_business_unit(
     )
     .await?;
 
+    let code = body.code.trim().to_uppercase();
+    let name = body.name.trim().to_string();
+    let country = body.country.trim().to_string();
+    if code.len() < 2 || name.len() < 2 || country.len() < 2 {
+        return Err(AppError::BadRequest(
+            "Invalid business unit details.".to_string(),
+        ));
+    }
+
     let mut tx = state.pool.begin().await?;
+    let dup: (bool,) =
+        sqlx::query_as(r#"SELECT EXISTS(SELECT 1 FROM "BusinessUnit" WHERE code = $1)"#)
+            .bind(&code)
+            .fetch_one(&mut *tx)
+            .await?;
+    if dup.0 {
+        return Err(AppError::Conflict(format!(
+            "A business unit with code \"{code}\" already exists."
+        )));
+    }
+
     let org: (String,) = sqlx::query_as(r#"SELECT id FROM "Organisation" LIMIT 1"#)
         .fetch_one(&mut *tx)
         .await?;
     let id = uuid::Uuid::new_v4().to_string();
-    let code = body.code.trim().to_uppercase();
-    let name = body.name.trim().to_string();
-    let country = body.country.trim().to_string();
+    let head = body
+        .head_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
 
     sqlx::query(
         r#"INSERT INTO "BusinessUnit" (id, "organisationId", code, name, country, "headName", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())"#,
@@ -522,7 +776,7 @@ pub async fn create_business_unit(
     .bind(&code)
     .bind(&name)
     .bind(&country)
-    .bind(&body.head_name)
+    .bind(&head)
     .execute(&mut *tx)
     .await?;
 
@@ -535,13 +789,519 @@ pub async fn create_business_unit(
             entity_type: "BUSINESS_UNIT".to_string(),
             entity_id: id.clone(),
             before_state: None,
-            after_state: Some(json!({ "code": code, "name": name, "country": country })),
+            after_state: Some(
+                json!({ "code": code, "name": name, "country": country, "headName": head }),
+            ),
         },
     )
     .await?;
     tx.commit().await?;
 
     Ok((StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchBuBody {
+    pub id: String,
+    pub code: Option<String>,
+    pub name: Option<String>,
+    pub country: Option<String>,
+    pub head_name: Option<String>,
+}
+
+pub async fn patch_business_unit(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<PatchBuBody>,
+) -> AppResult<Response> {
+    let token = crate::auth::session::extract_session_token(&jar);
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
+
+    let mut tx = state.pool.begin().await?;
+    let before: Option<(String, String, String, Option<String>)> = sqlx::query_as(
+        r#"SELECT code, name, country, "headName" FROM "BusinessUnit" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&body.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((prev_code, prev_name, prev_country, prev_head)) = before else {
+        return Err(AppError::NotFound("Business unit not found.".to_string()));
+    };
+
+    let next_code = body
+        .code
+        .as_deref()
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| s.len() >= 2)
+        .unwrap_or_else(|| prev_code.clone());
+    if next_code != prev_code {
+        let dup: (bool,) = sqlx::query_as(
+            r#"SELECT EXISTS(SELECT 1 FROM "BusinessUnit" WHERE code = $1 AND id <> $2)"#,
+        )
+        .bind(&next_code)
+        .bind(&body.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if dup.0 {
+            return Err(AppError::Conflict(format!(
+                "A business unit with code \"{next_code}\" already exists."
+            )));
+        }
+    }
+
+    let next_name = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.len() >= 2)
+        .map(ToString::to_string)
+        .unwrap_or_else(|| prev_name.clone());
+    let next_country = body
+        .country
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.len() >= 2)
+        .map(ToString::to_string)
+        .unwrap_or_else(|| prev_country.clone());
+    let next_head = match body.head_name {
+        Some(ref h) => {
+            let t = h.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
+        }
+        None => prev_head.clone(),
+    };
+
+    sqlx::query(
+        r#"
+        UPDATE "BusinessUnit"
+        SET code = $1, name = $2, country = $3, "headName" = $4, "updatedAt" = NOW()
+        WHERE id = $5
+        "#,
+    )
+    .bind(&next_code)
+    .bind(&next_name)
+    .bind(&next_country)
+    .bind(&next_head)
+    .bind(&body.id)
+    .execute(&mut *tx)
+    .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "UPDATE_BUSINESS_UNIT".to_string(),
+            entity_type: "BUSINESS_UNIT".to_string(),
+            entity_id: body.id.clone(),
+            before_state: Some(json!({
+                "code": prev_code, "name": prev_name, "country": prev_country, "headName": prev_head
+            })),
+            after_state: Some(json!({
+                "code": next_code, "name": next_name, "country": next_country, "headName": next_head
+            })),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(Json(json!({
+        "ok": true,
+        "businessUnit": {
+            "id": body.id,
+            "code": next_code,
+            "name": next_name,
+            "country": next_country,
+            "headName": next_head,
+        }
+    }))
+    .into_response())
+}
+
+#[derive(Deserialize)]
+pub struct DeleteBuQuery {
+    pub id: Option<String>,
+}
+
+pub async fn delete_business_unit(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<DeleteBuQuery>,
+    body: Option<Json<Value>>,
+) -> AppResult<Response> {
+    let token = crate::auth::session::extract_session_token(&jar);
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
+
+    let id =
+        q.id.or_else(|| {
+            body.and_then(|Json(v)| {
+                v.get("id")
+                    .and_then(|s| s.as_str())
+                    .map(ToString::to_string)
+            })
+        })
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::BadRequest("Business unit ID is required.".to_string()))?;
+
+    let mut tx = state.pool.begin().await?;
+    let existing: Option<(String, String, String, Option<String>)> = sqlx::query_as(
+        r#"SELECT code, name, country, "headName" FROM "BusinessUnit" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((code, name, country, head)) = existing else {
+        return Err(AppError::NotFound("Business unit not found.".to_string()));
+    };
+
+    let counts: (i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+          (SELECT COUNT(*) FROM "AIAsset" WHERE "businessUnitId" = $1),
+          (SELECT COUNT(*) FROM "User" WHERE "businessUnitId" = $1)
+        "#,
+    )
+    .bind(&id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if counts.0 > 0 {
+        return Err(AppError::Conflict(format!(
+            "Cannot remove \"{name}\" because {} AI asset(s) are still assigned to it. Reassign those assets first.",
+            counts.0
+        )));
+    }
+    if counts.1 > 0 {
+        return Err(AppError::Conflict(format!(
+            "Cannot remove \"{name}\" because {} user(s) are scoped to it. Reassign those users first.",
+            counts.1
+        )));
+    }
+
+    sqlx::query(r#"DELETE FROM "BusinessUnit" WHERE id = $1"#)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+
+    append_audit_in_tx(
+        &mut tx,
+        AuditInput {
+            actor_id: Some(session.id),
+            actor_email: session.email,
+            action: "DELETE_BUSINESS_UNIT".to_string(),
+            entity_type: "BUSINESS_UNIT".to_string(),
+            entity_id: id.clone(),
+            before_state: Some(json!({
+                "code": code, "name": name, "country": country, "headName": head
+            })),
+            after_state: None,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(Json(json!({ "ok": true, "deletedId": id })).into_response())
+}
+
+const ASSET_TYPES_CONFIG_KEY: &str = "ASSET_TYPES";
+
+fn default_asset_types() -> Vec<(String, String)> {
+    vec![
+        ("COPILOT".to_string(), "Copilot".to_string()),
+        ("WORKFLOW".to_string(), "Workflow Automation".to_string()),
+        ("RAG_ASSISTANT".to_string(), "RAG Assistant".to_string()),
+        (
+            "AUTONOMOUS_AGENT".to_string(),
+            "Autonomous Agent".to_string(),
+        ),
+        ("MODEL_SERVICE".to_string(), "Model Service".to_string()),
+    ]
+}
+
+async fn load_asset_types_list(pool: &sqlx::PgPool) -> AppResult<Vec<(String, String)>> {
+    let row: Option<(Value,)> =
+        sqlx::query_as(r#"SELECT "valueJson" FROM "GovernanceConfig" WHERE key = $1"#)
+            .bind(ASSET_TYPES_CONFIG_KEY)
+            .fetch_optional(pool)
+            .await?;
+    if let Some((val,)) = row
+        && let Some(items) = val.get("items").and_then(|v| v.as_array())
+    {
+        let parsed: Vec<(String, String)> = items
+            .iter()
+            .filter_map(|it| {
+                let c = it.get("code")?.as_str()?.trim().to_string();
+                let l = it.get("label")?.as_str()?.trim().to_string();
+                if c.is_empty() || l.is_empty() {
+                    None
+                } else {
+                    Some((c, l))
+                }
+            })
+            .collect();
+        if !parsed.is_empty() {
+            return Ok(parsed);
+        }
+    }
+    Ok(default_asset_types())
+}
+
+pub async fn list_asset_types(
+    State(state): State<AppState>,
+    jar: CookieJar,
+) -> AppResult<Response> {
+    let token = crate::auth::session::extract_session_token(&jar);
+    let _session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AssetsRead),
+    )
+    .await?;
+
+    let items = load_asset_types_list(&state.pool).await?;
+    let counts: Vec<(String, i64)> =
+        sqlx::query_as(r#"SELECT "assetType"::text, COUNT(*) FROM "AIAsset" GROUP BY "assetType""#)
+            .fetch_all(&state.pool)
+            .await?;
+    let count_map: std::collections::HashMap<String, i64> = counts.into_iter().collect();
+
+    Ok(Json(json!({
+        "assetTypes": items.into_iter().map(|(code, label)| json!({
+            "code": code,
+            "label": label,
+            "assetCount": count_map.get(&code).copied().unwrap_or(0),
+        })).collect::<Vec<_>>()
+    }))
+    .into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetTypeBody {
+    pub code: String,
+    pub label: String,
+}
+
+fn normalize_asset_type_code(raw: &str) -> String {
+    raw.trim()
+        .to_uppercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect::<String>()
+        .trim_matches('_')
+        .to_string()
+}
+
+async fn save_asset_types_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    items: &[(String, String)],
+    actor_id: &str,
+    actor_email: &str,
+    action: &str,
+) -> AppResult<()> {
+    let items_json: Vec<Value> = items
+        .iter()
+        .map(|(code, label)| json!({ "code": code, "label": label }))
+        .collect();
+    let val = json!({ "items": items_json });
+    sqlx::query(
+        r#"
+        INSERT INTO "GovernanceConfig" (id, key, "valueJson", description, "updatedById", "updatedAt")
+        VALUES ($1, $2, $3, 'Configurable AI Asset Types shown in the AI Asset Register', $4, NOW())
+        ON CONFLICT (key) DO UPDATE SET "valueJson" = EXCLUDED."valueJson", "updatedById" = EXCLUDED."updatedById", "updatedAt" = NOW()
+        "#,
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(ASSET_TYPES_CONFIG_KEY)
+    .bind(&val)
+    .bind(actor_id)
+    .execute(&mut **tx)
+    .await?;
+
+    append_audit_in_tx(
+        tx,
+        AuditInput {
+            actor_id: Some(actor_id.to_string()),
+            actor_email: actor_email.to_string(),
+            action: action.to_string(),
+            entity_type: "GOVERNANCE_CONFIG".to_string(),
+            entity_id: ASSET_TYPES_CONFIG_KEY.to_string(),
+            before_state: None,
+            after_state: Some(val),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn create_asset_type(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<AssetTypeBody>,
+) -> AppResult<Response> {
+    let token = crate::auth::session::extract_session_token(&jar);
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
+
+    let code = normalize_asset_type_code(&body.code);
+    let label = body.label.trim().to_string();
+    if code.len() < 2 || label.len() < 2 {
+        return Err(AppError::BadRequest(
+            "Provide a valid code and label.".to_string(),
+        ));
+    }
+
+    let mut current = load_asset_types_list(&state.pool).await?;
+    if current.iter().any(|(c, _)| c == &code) {
+        return Err(AppError::Conflict(format!(
+            "Asset type \"{code}\" already exists."
+        )));
+    }
+    current.push((code.clone(), label.clone()));
+
+    let mut tx = state.pool.begin().await?;
+    save_asset_types_in_tx(
+        &mut tx,
+        &current,
+        &session.id,
+        &session.email,
+        "CREATE_ASSET_TYPE",
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "assetType": { "code": code, "label": label, "assetCount": 0 } })),
+    )
+        .into_response())
+}
+
+pub async fn patch_asset_type(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<AssetTypeBody>,
+) -> AppResult<Response> {
+    let token = crate::auth::session::extract_session_token(&jar);
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
+
+    let code = normalize_asset_type_code(&body.code);
+    let label = body.label.trim().to_string();
+    if code.is_empty() || label.len() < 2 {
+        return Err(AppError::BadRequest(
+            "Provide a valid code and label.".to_string(),
+        ));
+    }
+
+    let mut current = load_asset_types_list(&state.pool).await?;
+    let Some(entry) = current.iter_mut().find(|(c, _)| c == &code) else {
+        return Err(AppError::NotFound(format!(
+            "Asset type \"{code}\" not found."
+        )));
+    };
+    entry.1 = label.clone();
+
+    let mut tx = state.pool.begin().await?;
+    save_asset_types_in_tx(
+        &mut tx,
+        &current,
+        &session.id,
+        &session.email,
+        "UPDATE_ASSET_TYPE",
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(Json(json!({ "assetType": { "code": code, "label": label } })).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct DeleteAssetTypeQuery {
+    pub code: Option<String>,
+}
+
+pub async fn delete_asset_type(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<DeleteAssetTypeQuery>,
+) -> AppResult<Response> {
+    let token = crate::auth::session::extract_session_token(&jar);
+    let session = require_api_session(
+        &state.pool,
+        &state.config,
+        token,
+        Some(Permission::AdminConfig),
+    )
+    .await?;
+
+    let code = normalize_asset_type_code(q.code.as_deref().unwrap_or(""));
+    if code.is_empty() {
+        return Err(AppError::BadRequest(
+            "Asset type code is required.".to_string(),
+        ));
+    }
+
+    let in_use: (i64,) =
+        sqlx::query_as(r#"SELECT COUNT(*) FROM "AIAsset" WHERE "assetType"::text = $1"#)
+            .bind(&code)
+            .fetch_one(&state.pool)
+            .await?;
+    if in_use.0 > 0 {
+        return Err(AppError::Conflict(format!(
+            "Cannot remove \"{code}\" because {} AI asset(s) use it.",
+            in_use.0
+        )));
+    }
+
+    let current = load_asset_types_list(&state.pool).await?;
+    if current.len() <= 1 {
+        return Err(AppError::BadRequest(
+            "At least one asset type must remain.".to_string(),
+        ));
+    }
+    let next: Vec<(String, String)> = current.into_iter().filter(|(c, _)| c != &code).collect();
+
+    let mut tx = state.pool.begin().await?;
+    save_asset_types_in_tx(
+        &mut tx,
+        &next,
+        &session.id,
+        &session.email,
+        "DELETE_ASSET_TYPE",
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(Json(json!({ "ok": true })).into_response())
 }
 
 pub async fn list_alerts(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
