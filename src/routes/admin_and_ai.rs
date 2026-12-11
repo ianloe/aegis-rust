@@ -359,8 +359,7 @@ pub async fn patch_user(
         .unwrap_or_else(|| prev_role_str.clone());
 
     let promoted_to_privileged = next_role.is_some_and(|r| {
-        matches!(r, RoleCode::Admin | RoleCode::GovernanceOffice)
-            && r.as_str() != prev_role_str
+        matches!(r, RoleCode::Admin | RoleCode::GovernanceOffice) && r.as_str() != prev_role_str
     });
     if promoted_to_privileged {
         require_step_up(
@@ -547,13 +546,14 @@ pub async fn create_business_unit(
 
 pub async fn list_alerts(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
     let token = crate::auth::session::extract_session_token(&jar);
-    let _session = require_api_session(
+    let session = require_api_session(
         &state.pool,
         &state.config,
         token,
         Some(Permission::AssetsRead),
     )
     .await?;
+    let is_admin = session.role == RoleCode::Admin;
 
     let rules: Vec<(String, String, String, String, bool, String, Option<String>)> = sqlx::query_as(
         r#"SELECT id, "eventType", label, description, "isEnabled", channel::text, "telegramChatId" FROM "AlertRule" ORDER BY "eventType" ASC"#,
@@ -576,7 +576,8 @@ pub async fn list_alerts(State(state): State<AppState>, jar: CookieJar) -> AppRe
     Ok(Json(json!({
         "rules": rules.into_iter().map(|r| json!({
             "id": r.0, "eventType": r.1, "label": r.2, "description": r.3,
-            "isEnabled": r.4, "channel": r.5, "telegramChatId": r.6
+            "isEnabled": r.4, "channel": r.5,
+            "telegramChatId": if is_admin { r.6 } else { None::<String> }
         })).collect::<Vec<_>>(),
         "deliveries": deliveries.into_iter().map(|d| json!({
             "id": d.0, "eventType": d.1, "title": d.2, "message": d.3,
@@ -1009,14 +1010,35 @@ pub async fn post_ai_insights(
         });
     }
 
-    let asset_count: (i64,) = sqlx::query_as(r#"SELECT COUNT(*) FROM "AIAsset""#)
+    let is_owner = session.role == RoleCode::AssetOwner;
+    let asset_count: (i64,) = if is_owner {
+        sqlx::query_as(
+            r#"SELECT COUNT(*) FROM "AIAsset" a WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
         .fetch_one(&state.pool)
-        .await?;
-    let risk_breaches: (i64,) = sqlx::query_as(
-        r#"SELECT COUNT(*) FROM "Risk" WHERE status::text <> 'CLOSED' AND ("residualLikelihood" * "residualImpact") > 12"#,
-    )
-    .fetch_one(&state.pool)
-    .await?;
+        .await?
+    } else {
+        sqlx::query_as(r#"SELECT COUNT(*) FROM "AIAsset""#)
+            .fetch_one(&state.pool)
+            .await?
+    };
+    let risk_breaches: (i64,) = if is_owner {
+        sqlx::query_as(
+            r#"SELECT COUNT(*) FROM "Risk" r JOIN "AIAsset" a ON a.id = r."assetId" WHERE r.status::text <> 'CLOSED' AND (r."residualLikelihood" * r."residualImpact") > 12 AND (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&session.id)
+        .bind(&session.business_unit_id)
+        .fetch_one(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"SELECT COUNT(*) FROM "Risk" WHERE status::text <> 'CLOSED' AND ("residualLikelihood" * "residualImpact") > 12"#,
+        )
+        .fetch_one(&state.pool)
+        .await?
+    };
 
     let scope_str = scope.as_str();
     let system_prompt = "You are Aegis AI Governance Advisor. Provide concise, evidence-based governance insights aligned with FRAME and AAEF.";

@@ -12,7 +12,7 @@ use crate::{
         BenefitEntryInput, CostEntryInput, FinancialConfig, LinkedRiskExposureInput,
         calculate_generic_roi,
     },
-    models::{Currency, ValueConfidence},
+    models::{Currency, RoleCode, ValueConfidence},
     state::AppState,
 };
 
@@ -62,50 +62,137 @@ pub async fn dashboard_page(State(state): State<AppState>, jar: CookieJar) -> Re
         Err(redir) => return redir,
     };
 
-    let total_assets: (i64,) = sqlx::query_as(r#"SELECT COUNT(*) FROM "AIAsset""#)
+    let is_owner = user.role == RoleCode::AssetOwner;
+
+    let total_assets: (i64,) = if is_owner {
+        sqlx::query_as(
+            r#"SELECT COUNT(*) FROM "AIAsset" a WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&user.id)
+        .bind(&user.business_unit_id)
         .fetch_one(&state.pool)
         .await
-        .unwrap_or((0,));
-    let agent_assets: (i64,) =
+        .unwrap_or((0,))
+    } else {
+        sqlx::query_as(r#"SELECT COUNT(*) FROM "AIAsset""#)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or((0,))
+    };
+    let agent_assets: (i64,) = if is_owner {
+        sqlx::query_as(
+            r#"SELECT COUNT(*) FROM "AIAsset" a WHERE a."isAgent" = true AND (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&user.id)
+        .bind(&user.business_unit_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or((0,))
+    } else {
         sqlx::query_as(r#"SELECT COUNT(*) FROM "AIAsset" WHERE "isAgent" = true"#)
             .fetch_one(&state.pool)
             .await
-            .unwrap_or((0,));
-    let avg_frame: (Option<f64>,) =
+            .unwrap_or((0,))
+    };
+    let avg_frame: (Option<f64>,) = if is_owner {
+        sqlx::query_as(
+            r#"SELECT AVG(f."overallScore") FROM "FrameAssessment" f JOIN "AIAsset" a ON a.id = f."assetId" WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&user.id)
+        .bind(&user.business_unit_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or((None,))
+    } else {
         sqlx::query_as(r#"SELECT AVG("overallScore") FROM "FrameAssessment""#)
             .fetch_one(&state.pool)
             .await
-            .unwrap_or((None,));
-    let appetite_breaches: (i64,) = sqlx::query_as(
-        r#"SELECT COUNT(*) FROM "Risk" WHERE status::text <> 'CLOSED' AND ("residualLikelihood" * "residualImpact") > 12"#,
-    )
-    .fetch_one(&state.pool)
-    .await
-    .unwrap_or((0,));
-    let overdue_actions: (i64,) = sqlx::query_as(
-        r#"SELECT COUNT(*) FROM "Action" WHERE status::text <> 'DONE' AND "dueDate" < NOW()"#,
-    )
-    .fetch_one(&state.pool)
-    .await
-    .unwrap_or((0,));
+            .unwrap_or((None,))
+    };
+    let appetite_breaches: (i64,) = if is_owner {
+        sqlx::query_as(
+            r#"SELECT COUNT(*) FROM "Risk" r JOIN "AIAsset" a ON a.id = r."assetId" WHERE r.status::text <> 'CLOSED' AND (r."residualLikelihood" * r."residualImpact") > 12 AND (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&user.id)
+        .bind(&user.business_unit_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or((0,))
+    } else {
+        sqlx::query_as(
+            r#"SELECT COUNT(*) FROM "Risk" WHERE status::text <> 'CLOSED' AND ("residualLikelihood" * "residualImpact") > 12"#,
+        )
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or((0,))
+    };
+    let overdue_actions: (i64,) = if is_owner {
+        sqlx::query_as(
+            r#"SELECT COUNT(*) FROM "Action" act JOIN "AIAsset" a ON a.id = act."assetId" WHERE act.status::text <> 'DONE' AND act."dueDate" < NOW() AND (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&user.id)
+        .bind(&user.business_unit_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or((0,))
+    } else {
+        sqlx::query_as(
+            r#"SELECT COUNT(*) FROM "Action" WHERE status::text <> 'DONE' AND "dueDate" < NOW()"#,
+        )
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or((0,))
+    };
 
-    let cost_rows: Vec<(f64, String, String)> =
+    let cost_rows: Vec<(f64, String, String)> = if is_owner {
+        sqlx::query_as(
+            r#"SELECT c.amount, c.currency::text, c.quarter FROM "CostItem" c JOIN "AIAsset" a ON a.id = c."assetId" WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&user.id)
+        .bind(&user.business_unit_id)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default()
+    } else {
         sqlx::query_as(r#"SELECT amount, currency::text, quarter FROM "CostItem""#)
             .fetch_all(&state.pool)
             .await
-            .unwrap_or_default();
-    let benefit_rows: Vec<(f64, f64, String, String, String)> = sqlx::query_as(
-        r#"SELECT "plannedAmount", "actualAmount", currency::text, quarter, confidence::text FROM "BenefitItem""#,
-    )
-    .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
-    let risk_rows: Vec<(i32, i32, Option<f64>, String)> = sqlx::query_as(
-        r#"SELECT "residualLikelihood", "residualImpact", "financialExposure", status::text FROM "Risk""#,
-    )
-    .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
+            .unwrap_or_default()
+    };
+    let benefit_rows: Vec<(f64, f64, String, String, String)> = if is_owner {
+        sqlx::query_as(
+            r#"SELECT b."plannedAmount", b."actualAmount", b.currency::text, b.quarter, b.confidence::text FROM "BenefitItem" b JOIN "AIAsset" a ON a.id = b."assetId" WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&user.id)
+        .bind(&user.business_unit_id)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default()
+    } else {
+        sqlx::query_as(
+            r#"SELECT "plannedAmount", "actualAmount", currency::text, quarter, confidence::text FROM "BenefitItem""#,
+        )
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default()
+    };
+    let risk_rows: Vec<(i32, i32, Option<f64>, String)> = if is_owner {
+        sqlx::query_as(
+            r#"SELECT r."residualLikelihood", r."residualImpact", r."financialExposure", r.status::text FROM "Risk" r JOIN "AIAsset" a ON a.id = r."assetId" WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))"#,
+        )
+        .bind(&user.id)
+        .bind(&user.business_unit_id)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default()
+    } else {
+        sqlx::query_as(
+            r#"SELECT "residualLikelihood", "residualImpact", "financialExposure", status::text FROM "Risk""#,
+        )
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default()
+    };
 
     let roi = calculate_generic_roi(
         &cost_rows
