@@ -103,7 +103,7 @@ pub async fn patch_discovery(
         &state.pool,
         &state.config,
         token,
-        Some(Permission::AssetsWrite),
+        Some(Permission::ShadowAiTriage),
     )
     .await?;
 

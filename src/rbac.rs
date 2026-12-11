@@ -20,6 +20,7 @@ pub enum Permission {
     RoiWrite,
     ActionsWrite,
     EvidenceWrite,
+    ShadowAiTriage,
     AdminConfig,
     AuditRead,
 }
