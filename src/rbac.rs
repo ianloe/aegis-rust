@@ -273,3 +273,38 @@ pub async fn resolve_evidence_asset_id(
         )),
     }
 }
+
+/// Enforce maker-checker separation on approvals. Returns `Ok(true)` if the actor
+/// equals the requester and `GovernanceConfig.allowSelfApproval` is enabled (caller
+/// must audit `SELF_APPROVED`), `Ok(false)` if they differ, or `409 Conflict` if
+/// self-approval is disallowed.
+pub async fn check_maker_checker(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    requester_id: Option<&str>,
+    actor_id: &str,
+) -> AppResult<bool> {
+    if requester_id != Some(actor_id) {
+        return Ok(false);
+    }
+
+    let cfg_row: Option<(serde_json::Value,)> = sqlx::query_as(
+        r#"SELECT "valueJson" FROM "GovernanceConfig" WHERE key = 'allowSelfApproval'"#,
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    let allowed = cfg_row
+        .and_then(|(v,)| {
+            v.as_bool()
+                .or_else(|| v.get("enabled").and_then(|b| b.as_bool()))
+        })
+        .unwrap_or(false);
+
+    if !allowed {
+        return Err(AppError::Conflict(
+            "Approver must be different from the requester.".to_string(),
+        ));
+    }
+
+    Ok(true)
+}

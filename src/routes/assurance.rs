@@ -17,7 +17,7 @@ use crate::{
         BomComponentType, DataSensitivity, DataSourceType, EvalType, ExceptionStatus,
         McpToolRiskTier, RoleCode,
     },
-    rbac::{Permission, ensure_asset_write, load_asset_scope},
+    rbac::{Permission, check_maker_checker, ensure_asset_write, load_asset_scope},
     state::AppState,
 };
 
@@ -516,17 +516,13 @@ pub async fn patch_assurance(
                 .unwrap_or(ExceptionStatus::Revoked)
         };
 
-        if st == ExceptionStatus::Active {
+        let self_approved = if st == ExceptionStatus::Active {
             if !is_approver {
                 return Err(AppError::Forbidden(
                     "Only Admin or Governance Office may approve policy exceptions.".to_string(),
                 ));
             }
-            if requested_by_id.as_deref() == Some(session.id.as_str()) {
-                return Err(AppError::Conflict(
-                    "Approver must be different from the requester.".to_string(),
-                ));
-            }
+            let sa = check_maker_checker(&mut tx, requested_by_id.as_deref(), &session.id).await?;
             sqlx::query(
                 r#"UPDATE "PolicyException" SET status = 'ACTIVE'::"ExceptionStatus", "approvedBy" = $1, "approvedById" = $1, "approvedAt" = NOW(), "updatedAt" = NOW() WHERE id = $2"#,
             )
@@ -534,6 +530,7 @@ pub async fn patch_assurance(
             .bind(id)
             .execute(&mut *tx)
             .await?;
+            sa
         } else {
             sqlx::query(
                 r#"UPDATE "PolicyException" SET status = $1::"ExceptionStatus", "updatedAt" = NOW() WHERE id = $2"#,
@@ -542,13 +539,14 @@ pub async fn patch_assurance(
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        }
+            false
+        };
 
         append_audit_in_tx(
             &mut tx,
             AuditInput {
-                actor_id: Some(session.id),
-                actor_email: session.email,
+                actor_id: Some(session.id.clone()),
+                actor_email: session.email.clone(),
                 action: "ASSURANCE_EXCEPTION_UPDATED".to_string(),
                 entity_type: "ASSURANCE_EXCEPTION".to_string(),
                 entity_id: id.to_string(),
@@ -557,6 +555,21 @@ pub async fn patch_assurance(
             },
         )
         .await?;
+        if self_approved {
+            append_audit_in_tx(
+                &mut tx,
+                AuditInput {
+                    actor_id: Some(session.id),
+                    actor_email: session.email,
+                    action: "SELF_APPROVED".to_string(),
+                    entity_type: "ASSURANCE_EXCEPTION".to_string(),
+                    entity_id: id.to_string(),
+                    before_state: None,
+                    after_state: Some(json!({ "allowSelfApproval": true })),
+                },
+            )
+            .await?;
+        }
         tx.commit().await?;
     } else if matches!(kind, "BOM" | "MCP" | "A2A") && action == "approve" {
         if !is_approver {
@@ -584,11 +597,8 @@ pub async fn patch_assurance(
         };
         let scope = load_asset_scope(&state.pool, &asset_id).await?;
         ensure_asset_write(&session, &scope)?;
-        if requested_by_id.as_deref() == Some(session.id.as_str()) {
-            return Err(AppError::Conflict(
-                "Approver must be different from the requester.".to_string(),
-            ));
-        }
+        let self_approved =
+            check_maker_checker(&mut tx, requested_by_id.as_deref(), &session.id).await?;
         let update_sql = format!(
             r#"UPDATE "{table}" SET "isApproved" = true, "approvedById" = $1, "approvedAt" = NOW(), "updatedAt" = NOW() WHERE id = $2"#
         );
@@ -601,8 +611,8 @@ pub async fn patch_assurance(
         append_audit_in_tx(
             &mut tx,
             AuditInput {
-                actor_id: Some(session.id),
-                actor_email: session.email,
+                actor_id: Some(session.id.clone()),
+                actor_email: session.email.clone(),
                 action: format!("ASSURANCE_{kind}_APPROVED"),
                 entity_type: format!("ASSURANCE_{kind}"),
                 entity_id: id.to_string(),
@@ -611,6 +621,21 @@ pub async fn patch_assurance(
             },
         )
         .await?;
+        if self_approved {
+            append_audit_in_tx(
+                &mut tx,
+                AuditInput {
+                    actor_id: Some(session.id),
+                    actor_email: session.email,
+                    action: "SELF_APPROVED".to_string(),
+                    entity_type: format!("ASSURANCE_{kind}"),
+                    entity_id: id.to_string(),
+                    before_state: None,
+                    after_state: Some(json!({ "allowSelfApproval": true })),
+                },
+            )
+            .await?;
+        }
         tx.commit().await?;
     } else {
         return Err(AppError::BadRequest(

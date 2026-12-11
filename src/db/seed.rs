@@ -238,6 +238,16 @@ pub async fn seed_reference_config(pool: &PgPool, cfg: &AppConfig) -> anyhow::Re
             .execute(pool)
             .await?;
         }
+        sqlx::query(
+            r#"
+            INSERT INTO "GovernanceConfig" (id, key, "valueJson", description, "updatedAt")
+            VALUES ($1, 'allowSelfApproval', 'false'::jsonb, 'Allow approver to equal requester (maker-checker override)', NOW())
+            ON CONFLICT (key) DO NOTHING
+            "#,
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .execute(pool)
+        .await?;
         for vm in gov_data.value_models {
             sqlx::query(
                 r#"

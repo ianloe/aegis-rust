@@ -68,6 +68,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 el('span', { className: 'px-2 py-0.5 rounded bg-slate-100 font-semibold text-slate-700', textContent: r.status }),
               ]),
             ]),
+            el('div', { className: 'text-[11px] text-slate-500 flex flex-wrap gap-3' }, [
+              el('span', { textContent: `Requester: ${r.requestedBy || '—'}` }),
+              el('span', { textContent: `Approver: ${r.reviewedBy || 'Pending'}` }),
+            ]),
           ];
 
           if (checks.length > 0) {

@@ -25,7 +25,7 @@ use crate::{
         VendorReviewStatus,
     },
     rbac::{
-        Permission, ensure_asset_read, ensure_asset_write, load_asset_scope,
+        Permission, check_maker_checker, ensure_asset_read, ensure_asset_write, load_asset_scope,
         resolve_evidence_asset_id,
     },
     state::AppState,
@@ -238,15 +238,20 @@ pub async fn list_gates(State(state): State<AppState>, jar: CookieJar) -> AppRes
         DateTime<Utc>,
         String,
         String,
+        Option<String>,
+        Option<String>,
     )> = if session.role == RoleCode::AssetOwner {
         sqlx::query_as(
             r#"
             SELECT g.id, g."assetId", g."currentLifecycleStage"::text, g."targetLifecycleStage"::text,
                    g."currentAutonomyLevel"::text, g."targetAutonomyLevel"::text, g.status::text,
                    g."readinessPassed", g."readinessSnapshotJson", g.justification, g."decisionNotes",
-                   g."createdAt", a."assetCode", a.name
+                   g."createdAt", a."assetCode", a.name,
+                   COALESCE(req.name, req.email), COALESCE(rev.name, rev.email)
             FROM "StageGateRequest" g
             JOIN "AIAsset" a ON a.id = g."assetId"
+            LEFT JOIN "User" req ON req.id = g."requestedById"
+            LEFT JOIN "User" rev ON rev.id = g."reviewedById"
             WHERE (a."ownerId" = $1 OR a."overseerId" = $1 OR ($2::text IS NOT NULL AND a."businessUnitId" = $2))
             ORDER BY g."createdAt" DESC
             "#,
@@ -261,9 +266,12 @@ pub async fn list_gates(State(state): State<AppState>, jar: CookieJar) -> AppRes
             SELECT g.id, g."assetId", g."currentLifecycleStage"::text, g."targetLifecycleStage"::text,
                    g."currentAutonomyLevel"::text, g."targetAutonomyLevel"::text, g.status::text,
                    g."readinessPassed", g."readinessSnapshotJson", g.justification, g."decisionNotes",
-                   g."createdAt", a."assetCode", a.name
+                   g."createdAt", a."assetCode", a.name,
+                   COALESCE(req.name, req.email), COALESCE(rev.name, rev.email)
             FROM "StageGateRequest" g
             JOIN "AIAsset" a ON a.id = g."assetId"
+            LEFT JOIN "User" req ON req.id = g."requestedById"
+            LEFT JOIN "User" rev ON rev.id = g."reviewedById"
             ORDER BY g."createdAt" DESC
             "#,
         )
@@ -288,6 +296,8 @@ pub async fn list_gates(State(state): State<AppState>, jar: CookieJar) -> AppRes
                 "decisionNotes": r.10,
                 "createdAt": r.11,
                 "asset": { "assetCode": r.12, "name": r.13 },
+                "requestedBy": r.14,
+                "reviewedBy": r.15,
             })
         })
         .collect();
@@ -539,12 +549,21 @@ pub async fn patch_gate(
     ensure_asset_write(&session, &scope)?;
 
     let mut tx = state.pool.begin().await?;
-    let prev_row: Option<(String,)> =
-        sqlx::query_as(r#"SELECT status::text FROM "StageGateRequest" WHERE id = $1 FOR UPDATE"#)
-            .bind(&body.id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let prev_status = prev_row.map(|r| r.0);
+    let prev_row: Option<(String, String)> = sqlx::query_as(
+        r#"SELECT status::text, "requestedById" FROM "StageGateRequest" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&body.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (prev_status, requested_by_id) = match prev_row {
+        Some((s, req_id)) => (Some(s), Some(req_id)),
+        None => (None, None),
+    };
+    let self_approved = if status == StageGateStatus::Approved {
+        check_maker_checker(&mut tx, requested_by_id.as_deref(), &session.id).await?
+    } else {
+        false
+    };
 
     sqlx::query(
         r#"
@@ -581,11 +600,11 @@ pub async fn patch_gate(
     append_audit_in_tx(
         &mut tx,
         AuditInput {
-            actor_id: Some(session.id),
-            actor_email: session.email,
+            actor_id: Some(session.id.clone()),
+            actor_email: session.email.clone(),
             action: "STAGE_GATE_REVIEWED".to_string(),
             entity_type: "STAGE_GATE".to_string(),
-            entity_id: body.id,
+            entity_id: body.id.clone(),
             before_state: prev_status.map(|s| json!({ "status": s })),
             after_state: Some(
                 json!({ "status": status.as_str(), "decisionNotes": body.decision_notes }),
@@ -593,6 +612,21 @@ pub async fn patch_gate(
         },
     )
     .await?;
+    if self_approved {
+        append_audit_in_tx(
+            &mut tx,
+            AuditInput {
+                actor_id: Some(session.id),
+                actor_email: session.email,
+                action: "SELF_APPROVED".to_string(),
+                entity_type: "STAGE_GATE".to_string(),
+                entity_id: body.id,
+                before_state: None,
+                after_state: Some(json!({ "allowSelfApproval": true })),
+            },
+        )
+        .await?;
+    }
     tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())

@@ -24,7 +24,7 @@ use crate::{
     models::{
         AaefDimension, AppraisalCycleType, ProfileCode, RoleCode, RuntimeGateStatus, Severity,
     },
-    rbac::{Permission, ensure_asset_read, ensure_asset_write, load_asset_scope},
+    rbac::{Permission, check_maker_checker, ensure_asset_read, ensure_asset_write, load_asset_scope},
     state::AppState,
 };
 
@@ -398,15 +398,17 @@ pub async fn patch_appraisal(
     ensure_asset_write(&session, &scope)?;
 
     let mut tx = state.pool.begin().await?;
-    let before: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        r#"SELECT "overrideProfileId", "overrideReason", "signedOffById" FROM "AaefAppraisal" WHERE id = $1 FOR UPDATE"#,
-    )
-    .bind(&body.appraisal_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((prev_override, prev_reason, prev_signoff)) = before else {
+    let before: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> =
+        sqlx::query_as(
+            r#"SELECT "overrideProfileId", "overrideReason", "signedOffById", "assessorId" FROM "AaefAppraisal" WHERE id = $1 FOR UPDATE"#,
+        )
+        .bind(&body.appraisal_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some((prev_override, prev_reason, prev_signoff, assessor_id)) = before else {
         return Err(AppError::NotFound("AAEF appraisal not found.".to_string()));
     };
+    let self_approved = check_maker_checker(&mut tx, assessor_id.as_deref(), &session.id).await?;
 
     if let Some(ref code) = body.override_profile_code {
         let p: Option<(String,)> =
@@ -450,10 +452,10 @@ pub async fn patch_appraisal(
         &mut tx,
         AuditInput {
             actor_id: Some(session.id.clone()),
-            actor_email: session.email,
+            actor_email: session.email.clone(),
             action: "AAEF_APPRAISAL_SIGNED_OFF".to_string(),
             entity_type: "AAEF_APPRAISAL".to_string(),
-            entity_id: body.appraisal_id,
+            entity_id: body.appraisal_id.clone(),
             before_state: Some(json!({
                 "overrideProfileId": prev_override,
                 "overrideReason": prev_reason,
@@ -467,6 +469,21 @@ pub async fn patch_appraisal(
         },
     )
     .await?;
+    if self_approved {
+        append_audit_in_tx(
+            &mut tx,
+            AuditInput {
+                actor_id: Some(session.id),
+                actor_email: session.email,
+                action: "SELF_APPROVED".to_string(),
+                entity_type: "AAEF_APPRAISAL".to_string(),
+                entity_id: body.appraisal_id,
+                before_state: None,
+                after_state: Some(json!({ "allowSelfApproval": true })),
+            },
+        )
+        .await?;
+    }
     tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
@@ -691,14 +708,16 @@ pub async fn close_breach(
     ensure_asset_write(&session, &scope)?;
 
     let mut tx = state.pool.begin().await?;
-    let before: Option<(String,)> =
-        sqlx::query_as(r#"SELECT status FROM "BoundaryBreach" WHERE id = $1 FOR UPDATE"#)
-            .bind(&body.id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let Some((prev_status,)) = before else {
+    let before: Option<(String, String)> = sqlx::query_as(
+        r#"SELECT status, "reportedById" FROM "BoundaryBreach" WHERE id = $1 FOR UPDATE"#,
+    )
+    .bind(&body.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((prev_status, reported_by_id)) = before else {
         return Err(AppError::NotFound("Boundary breach not found.".to_string()));
     };
+    let self_approved = check_maker_checker(&mut tx, Some(&reported_by_id), &session.id).await?;
 
     sqlx::query(
         r#"
@@ -718,16 +737,31 @@ pub async fn close_breach(
     append_audit_in_tx(
         &mut tx,
         AuditInput {
-            actor_id: Some(session.id),
-            actor_email: session.email,
+            actor_id: Some(session.id.clone()),
+            actor_email: session.email.clone(),
             action: "BOUNDARY_BREACH_CLOSED".to_string(),
             entity_type: "BOUNDARY_BREACH".to_string(),
-            entity_id: body.id,
+            entity_id: body.id.clone(),
             before_state: Some(json!({ "status": prev_status })),
             after_state: Some(json!({ "status": "CLOSED", "closureNotes": body.closure_notes })),
         },
     )
     .await?;
+    if self_approved {
+        append_audit_in_tx(
+            &mut tx,
+            AuditInput {
+                actor_id: Some(session.id),
+                actor_email: session.email,
+                action: "SELF_APPROVED".to_string(),
+                entity_type: "BOUNDARY_BREACH".to_string(),
+                entity_id: body.id,
+                before_state: None,
+                after_state: Some(json!({ "allowSelfApproval": true })),
+            },
+        )
+        .await?;
+    }
     tx.commit().await?;
 
     Ok(Json(json!({ "ok": true })).into_response())
