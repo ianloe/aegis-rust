@@ -10,8 +10,16 @@ fn test_l1_dockerfile_and_compose_hardening() {
         "Dockerfile must run as non-root user aegis"
     );
     assert!(
-        !dockerfile.contains("libssl3"),
-        "Dockerfile must not install unused libssl3"
+        dockerfile.contains("libssl3"),
+        "Dockerfile must install libssl3 explicitly for webauthn-rs OpenSSL linking"
+    );
+    assert!(
+        dockerfile.contains("@sha256:"),
+        "Dockerfile must pin base images by digest"
+    );
+    assert!(
+        dockerfile.contains("sha256sum -c"),
+        "Dockerfile must verify Tailwind download against a pinned SHA-256"
     );
     assert!(
         dockerfile.contains("HEALTHCHECK"),
@@ -22,6 +30,8 @@ fn test_l1_dockerfile_and_compose_hardening() {
     assert!(compose.contains("read_only: true"));
     assert!(compose.contains("no-new-privileges:true"));
     assert!(compose.contains("ALL"));
+    assert!(compose.contains("ENCRYPTION_KEY:?"));
+    assert!(!compose.contains("RUST_ENV"));
 }
 
 #[tokio::test]

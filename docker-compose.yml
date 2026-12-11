@@ -35,12 +35,11 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
     environment:
-      RUST_ENV: production
       DATABASE_URL: postgresql://${AEGIS_APP_DB_USER:-aegis_app}:${AEGIS_APP_DB_PASSWORD:?AEGIS_APP_DB_PASSWORD must be set}@db:5432/${POSTGRES_DB:-aegisx_governance}
       MIGRATION_DATABASE_URL: postgresql://${POSTGRES_USER:-aegisx}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-aegisx_governance}
       BIND_ADDR: 0.0.0.0:3000
       SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET must be set}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY must be set}
       ALLOW_INSECURE_HTTP: ${ALLOW_INSECURE_HTTP:-false}
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:${APP_PORT:-3000}}
       WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
