@@ -91,7 +91,9 @@ async fn test_r2_m7_maker_checker_separation_and_self_approval_config() {
                 .header(header::COOKIE, &gov_a_cookie)
                 .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({ "id": gate_id, "status": "APPROVED" }).to_string()))
+                .body(Body::from(
+                    json!({ "id": gate_id, "status": "APPROVED" }).to_string(),
+                ))
                 .unwrap(),
         )
         .await
@@ -107,7 +109,9 @@ async fn test_r2_m7_maker_checker_separation_and_self_approval_config() {
                 .header(header::COOKIE, &gov_b_cookie)
                 .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({ "id": gate_id, "status": "APPROVED" }).to_string()))
+                .body(Body::from(
+                    json!({ "id": gate_id, "status": "APPROVED" }).to_string(),
+                ))
                 .unwrap(),
         )
         .await
@@ -139,7 +143,9 @@ async fn test_r2_m7_maker_checker_separation_and_self_approval_config() {
                 .header(header::COOKIE, &gov_a_cookie)
                 .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({ "appraisalId": appraisal_id }).to_string()))
+                .body(Body::from(
+                    json!({ "appraisalId": appraisal_id }).to_string(),
+                ))
                 .unwrap(),
         )
         .await
@@ -171,7 +177,9 @@ async fn test_r2_m7_maker_checker_separation_and_self_approval_config() {
                 .header(header::COOKIE, &gov_a_cookie)
                 .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({ "id": breach_id, "closureNotes": "Self-closed" }).to_string()))
+                .body(Body::from(
+                    json!({ "id": breach_id, "closureNotes": "Self-closed" }).to_string(),
+                ))
                 .unwrap(),
         )
         .await
@@ -194,7 +202,10 @@ async fn test_r2_m7_maker_checker_separation_and_self_approval_config() {
                 .header(header::COOKIE, &gov_a_cookie)
                 .header(header::ORIGIN, &cfg.app_origin)
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({ "id": breach_id, "closureNotes": "Self-closed with config" }).to_string()))
+                .body(Body::from(
+                    json!({ "id": breach_id, "closureNotes": "Self-closed with config" })
+                        .to_string(),
+                ))
                 .unwrap(),
         )
         .await

@@ -4,12 +4,12 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use std::net::SocketAddr;
 use axum_extra::extract::CookieJar;
 use chrono::{DateTime, Utc};
 use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 
 use crate::{
     audit::{AuditInput, append_audit_in_tx},

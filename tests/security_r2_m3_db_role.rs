@@ -46,10 +46,12 @@ async fn test_r2_m3_least_privilege_db_role_and_compose() {
     .await
     .unwrap();
 
-    sqlx::query(&format!("GRANT USAGE ON SCHEMA \"{schema}\" TO \"{role_name}\""))
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(&format!(
+        "GRANT USAGE ON SCHEMA \"{schema}\" TO \"{role_name}\""
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query(&format!(
         "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA \"{schema}\" TO \"{role_name}\""
     ))
@@ -89,26 +91,36 @@ async fn test_r2_m3_least_privilege_db_role_and_compose() {
         .unwrap();
 
     // Non-superuser check passes.
-    assert!(aegis_rust::db::ensure_non_superuser_db_role(&app_pool).await.is_ok());
+    assert!(
+        aegis_rust::db::ensure_non_superuser_db_role(&app_pool)
+            .await
+            .is_ok()
+    );
 
     // Cannot DELETE from AuditLogEntry.
     let del_res = sqlx::query(r#"DELETE FROM "AuditLogEntry""#)
         .execute(&app_pool)
         .await;
-    assert!(del_res.is_err(), "App role must not be able to DELETE audit rows");
+    assert!(
+        del_res.is_err(),
+        "App role must not be able to DELETE audit rows"
+    );
 
     // Cannot DROP TRIGGER on AuditLogEntry.
-    let drop_res = sqlx::query(
-        r#"DROP TRIGGER audit_log_append_only ON "AuditLogEntry""#,
-    )
-    .execute(&app_pool)
-    .await;
-    assert!(drop_res.is_err(), "App role must not be able to DROP TRIGGER");
+    let drop_res = sqlx::query(r#"DROP TRIGGER audit_log_append_only ON "AuditLogEntry""#)
+        .execute(&app_pool)
+        .await;
+    assert!(
+        drop_res.is_err(),
+        "App role must not be able to DROP TRIGGER"
+    );
 
     app_pool.close().await;
-    let _ = sqlx::query(&format!("REASSIGN OWNED BY \"{role_name}\" TO CURRENT_USER"))
-        .execute(&pool)
-        .await;
+    let _ = sqlx::query(&format!(
+        "REASSIGN OWNED BY \"{role_name}\" TO CURRENT_USER"
+    ))
+    .execute(&pool)
+    .await;
     let _ = sqlx::query(&format!("DROP OWNED BY \"{role_name}\""))
         .execute(&pool)
         .await;

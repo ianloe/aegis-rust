@@ -1,6 +1,4 @@
-use aegis_rust::auth::rate_limit::{
-    RateLimiter, normalize_ip_for_rate_limit, parse_xff_client_ip,
-};
+use aegis_rust::auth::rate_limit::{RateLimiter, normalize_ip_for_rate_limit, parse_xff_client_ip};
 use axum::http::{HeaderMap, HeaderValue};
 
 #[test]
