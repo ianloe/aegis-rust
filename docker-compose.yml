@@ -6,6 +6,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-aegisx}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
       POSTGRES_DB: ${POSTGRES_DB:-aegisx_governance}
+      AEGIS_APP_DB_USER: ${AEGIS_APP_DB_USER:-aegis_app}
+      AEGIS_APP_DB_PASSWORD: ${AEGIS_APP_DB_PASSWORD:?AEGIS_APP_DB_PASSWORD must be set}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
@@ -34,7 +36,8 @@ services:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
     environment:
       RUST_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER:-aegisx}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-aegisx_governance}
+      DATABASE_URL: postgresql://${AEGIS_APP_DB_USER:-aegis_app}:${AEGIS_APP_DB_PASSWORD:?AEGIS_APP_DB_PASSWORD must be set}@db:5432/${POSTGRES_DB:-aegisx_governance}
+      MIGRATION_DATABASE_URL: postgresql://${POSTGRES_USER:-aegisx}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-aegisx_governance}
       BIND_ADDR: 0.0.0.0:3000
       SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET must be set}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}

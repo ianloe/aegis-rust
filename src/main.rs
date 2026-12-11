@@ -35,12 +35,27 @@ async fn main() -> anyhow::Result<()> {
 
     tracing::info!(bind_addr = %config.bind_addr, "Starting Aegis AI Governance Platform (Rust)");
 
+    if let Some(ref mig_url) = config.migration_database_url {
+        let mig_pool = PgPoolOptions::new()
+            .max_connections(5)
+            .connect(mig_url)
+            .await?;
+        sqlx::migrate!("./migrations").run(&mig_pool).await?;
+        mig_pool.close().await;
+    }
+
     let pool = PgPoolOptions::new()
         .max_connections(20)
         .connect(&config.database_url)
         .await?;
 
-    sqlx::migrate!("./migrations").run(&pool).await?;
+    if config.is_production {
+        aegis_rust::db::ensure_non_superuser_db_role(&pool).await?;
+    }
+
+    if config.migration_database_url.is_none() {
+        sqlx::migrate!("./migrations").run(&pool).await?;
+    }
     seed_reference_config(&pool, &config).await?;
 
     let rate_limiter = Arc::new(RateLimiter::new());

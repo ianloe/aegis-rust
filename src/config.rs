@@ -4,6 +4,7 @@ use std::env;
 #[derive(Clone, Debug)]
 pub struct AppConfig {
     pub database_url: String,
+    pub migration_database_url: Option<String>,
     pub bind_addr: String,
     pub session_secret: String,
     pub encryption_key: String,
@@ -104,6 +105,10 @@ impl AppConfig {
 
         Ok(Self {
             database_url,
+            migration_database_url: env::var("MIGRATION_DATABASE_URL")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
             bind_addr,
             session_secret: resolved_session_secret,
             encryption_key: resolved_enc_key,
