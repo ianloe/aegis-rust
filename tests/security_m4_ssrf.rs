@@ -83,7 +83,8 @@ async fn test_m4_patch_ai_config_validates_base_url_at_save_time() {
                         "provider": "CUSTOM_OPENAI",
                         "baseUrl": "http://127.0.0.1:11434/v1",
                         "model": "llama3",
-                        "apiKey": "test-key"
+                        "apiKey": "test-key",
+                        "currentPassword": "StrongPass123!@#"
                     })
                     .to_string(),
                 ))

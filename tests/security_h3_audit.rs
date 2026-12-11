@@ -196,7 +196,8 @@ async fn test_h3_audit_coverage_guards_and_rollback() {
                     json!({
                         "provider": "OPENAI",
                         "model": "gpt-4o-mini",
-                        "apiKey": "sk-secret-do-not-audit"
+                        "apiKey": "sk-secret-do-not-audit",
+                        "currentPassword": "StrongPass123!@#"
                     })
                     .to_string(),
                 ))

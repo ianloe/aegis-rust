@@ -14,6 +14,7 @@ use crate::{
     audit::{AuditInput, append_audit_in_tx},
     auth::{
         session::require_api_session,
+        step_up::require_step_up,
         telemetry_key::{
             ALL_TELEMETRY_SCOPES, DEFAULT_TELEMETRY_SCOPES, authenticate_telemetry_or_session,
             hash_telemetry_token, is_asset_allowed_for_key,
@@ -21,7 +22,7 @@ use crate::{
     },
     error::{AppError, AppResult},
     governance::{
-        alerts::dispatch_alert,
+        alerts::{DispatchAlertInput, dispatch_alert},
         breach_service::{RecordBoundaryBreachParams, record_boundary_breach},
         budget_and_gate::check_quarterly_budget_and_alert,
         mcp_a2a::{A2aPeerPolicyRule, McpPolicyRule, evaluate_a2a_call, evaluate_mcp_call},
@@ -97,6 +98,8 @@ pub struct CreateTelemetryKeyBody {
     pub scopes: Option<Vec<String>>,
     pub max_benefit_amount: Option<f64>,
     pub expires_in_days: Option<i64>,
+    pub current_password: Option<String>,
+    pub code: Option<String>,
 }
 
 pub async fn create_telemetry_key(
@@ -162,6 +165,21 @@ pub async fn create_telemetry_key(
             .collect(),
     };
 
+    let privileged_key = has_wildcard
+        || body.allow_all_assets == Some(true)
+        || scopes.iter().any(|s| s == "discovery:ingest");
+    if privileged_key {
+        require_step_up(
+            &state.pool,
+            &state.config,
+            &state.rate_limiter,
+            &session,
+            body.current_password.as_deref(),
+            body.code.as_deref(),
+        )
+        .await?;
+    }
+
     let mut rand_bytes = [0u8; 24];
     rand::thread_rng().fill_bytes(&mut rand_bytes);
     let raw_key = format!("aegis_{}", hex::encode(rand_bytes));
@@ -197,7 +215,7 @@ pub async fn create_telemetry_key(
         &mut tx,
         AuditInput {
             actor_id: Some(session.id),
-            actor_email: session.email,
+            actor_email: session.email.clone(),
             action: "TELEMETRY_KEY_CREATED".to_string(),
             entity_type: "TELEMETRY_API_KEY".to_string(),
             entity_id: id.clone(),
@@ -213,6 +231,25 @@ pub async fn create_telemetry_key(
     )
     .await?;
     tx.commit().await?;
+
+    if privileged_key {
+        let _ = dispatch_alert(
+            &state.pool,
+            &state.config,
+            DispatchAlertInput {
+                event_type: "PRIVILEGED_TELEMETRY_KEY_CREATED".to_string(),
+                title: format!("Privileged telemetry key created: {key_name}"),
+                message: format!(
+                    "Administrator {} created telemetry key \"{key_name}\" with allowAllAssets or discovery:ingest scope.",
+                    session.email
+                ),
+                severity: "HIGH".to_string(),
+                entity_type: Some("TELEMETRY_API_KEY".to_string()),
+                entity_id: Some(id.clone()),
+            },
+        )
+        .await;
+    }
 
     Ok((
         StatusCode::CREATED,

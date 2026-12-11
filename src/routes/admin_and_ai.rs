@@ -19,9 +19,10 @@ use crate::{
         password::hash_password,
         password_policy::{check_hibp_range_if_enabled, validate_new_password},
         session::require_api_session,
+        step_up::require_step_up,
     },
     error::{AppError, AppResult},
-    governance::alerts::run_governance_digest_alerts,
+    governance::alerts::{DispatchAlertInput, dispatch_alert, run_governance_digest_alerts},
     models::{AlertChannel, RoleCode},
     rbac::Permission,
     security::{secret_crypto::encrypt_secret, url_guard::validate_safe_outbound_url},
@@ -170,6 +171,8 @@ pub struct CreateUserBody {
     pub password: String,
     pub role_code: String,
     pub business_unit_id: Option<String>,
+    pub current_password: Option<String>,
+    pub code: Option<String>,
 }
 
 pub async fn create_user(
@@ -188,6 +191,17 @@ pub async fn create_user(
 
     let role = RoleCode::from_str_opt(&body.role_code)
         .ok_or_else(|| AppError::BadRequest("Invalid roleCode.".to_string()))?;
+    if matches!(role, RoleCode::Admin | RoleCode::GovernanceOffice) {
+        require_step_up(
+            &state.pool,
+            &state.config,
+            &state.rate_limiter,
+            &session,
+            body.current_password.as_deref(),
+            body.code.as_deref(),
+        )
+        .await?;
+    }
     let email = body.email.trim().to_lowercase();
     let name = body.name.trim().to_string();
     validate_new_password(&body.password, &email).map_err(AppError::BadRequest)?;
@@ -231,8 +245,8 @@ pub async fn create_user(
     append_audit_in_tx(
         &mut tx,
         AuditInput {
-            actor_id: Some(session.id),
-            actor_email: session.email,
+            actor_id: Some(session.id.clone()),
+            actor_email: session.email.clone(),
             action: "USER_CREATED".to_string(),
             entity_type: "USER".to_string(),
             entity_id: id.clone(),
@@ -249,6 +263,27 @@ pub async fn create_user(
     .await?;
     tx.commit().await?;
 
+    if matches!(role, RoleCode::Admin | RoleCode::GovernanceOffice) {
+        let _ = dispatch_alert(
+            &state.pool,
+            &state.config,
+            DispatchAlertInput {
+                event_type: "PRIVILEGED_USER_CREATED".to_string(),
+                title: format!("Privileged user created: {email}"),
+                message: format!(
+                    "Administrator {} created {} with role {}.",
+                    session.email,
+                    email,
+                    role.as_str()
+                ),
+                severity: "HIGH".to_string(),
+                entity_type: Some("USER".to_string()),
+                entity_id: Some(id.clone()),
+            },
+        )
+        .await;
+    }
+
     Ok((StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response())
 }
 
@@ -258,6 +293,8 @@ pub struct PatchUserBody {
     pub id: String,
     pub is_active: Option<bool>,
     pub role_code: Option<String>,
+    pub current_password: Option<String>,
+    pub code: Option<String>,
 }
 
 pub async fn patch_user(
@@ -320,6 +357,22 @@ pub async fn patch_user(
     let final_role_str = next_role
         .map(|r| r.as_str().to_string())
         .unwrap_or_else(|| prev_role_str.clone());
+
+    let promoted_to_privileged = next_role.is_some_and(|r| {
+        matches!(r, RoleCode::Admin | RoleCode::GovernanceOffice)
+            && r.as_str() != prev_role_str
+    });
+    if promoted_to_privileged {
+        require_step_up(
+            &state.pool,
+            &state.config,
+            &state.rate_limiter,
+            &session,
+            body.current_password.as_deref(),
+            body.code.as_deref(),
+        )
+        .await?;
+    }
 
     if prev_active && prev_role_str == "ADMIN" && (!final_active || final_role_str != "ADMIN") {
         let other_admins: (i64,) = sqlx::query_as(
@@ -541,6 +594,8 @@ pub struct PatchAlertBody {
     pub channel: Option<String>,
     pub webhook_url: Option<String>,
     pub telegram_chat_id: Option<String>,
+    pub current_password: Option<String>,
+    pub code: Option<String>,
 }
 
 pub async fn patch_alert_rule(
@@ -556,6 +611,19 @@ pub async fn patch_alert_rule(
         Some(Permission::AdminConfig),
     )
     .await?;
+
+    let target_changed = body.webhook_url.is_some() || body.telegram_chat_id.is_some();
+    if target_changed {
+        require_step_up(
+            &state.pool,
+            &state.config,
+            &state.rate_limiter,
+            &session,
+            body.current_password.as_deref(),
+            body.code.as_deref(),
+        )
+        .await?;
+    }
 
     let mut tx = state.pool.begin().await?;
     let before_row: Option<(String, bool, String, Option<String>)> = sqlx::query_as(
@@ -612,10 +680,10 @@ pub async fn patch_alert_rule(
         &mut tx,
         AuditInput {
             actor_id: Some(session.id),
-            actor_email: session.email,
+            actor_email: session.email.clone(),
             action: "ALERT_RULE_UPDATED".to_string(),
             entity_type: "ALERT_RULE".to_string(),
-            entity_id: body.id,
+            entity_id: body.id.clone(),
             before_state: Some(json!({
                 "eventType": event_type,
                 "isEnabled": prev_enabled,
@@ -633,6 +701,25 @@ pub async fn patch_alert_rule(
     )
     .await?;
     tx.commit().await?;
+
+    if target_changed {
+        let _ = dispatch_alert(
+            &state.pool,
+            &state.config,
+            DispatchAlertInput {
+                event_type: "ALERT_TARGET_UPDATED".to_string(),
+                title: format!("Alert target modified for {event_type}"),
+                message: format!(
+                    "Administrator {} updated webhook or Telegram target for alert rule {event_type}.",
+                    session.email
+                ),
+                severity: "HIGH".to_string(),
+                entity_type: Some("ALERT_RULE".to_string()),
+                entity_id: Some(body.id),
+            },
+        )
+        .await;
+    }
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
@@ -726,10 +813,19 @@ pub async fn get_ai_config(State(state): State<AppState>, jar: CookieJar) -> App
     Ok(Json(json!({ "config": mask_ai_config(&cfg) })).into_response())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchAiConfigBody {
+    #[serde(flatten)]
+    pub config: AiProviderConfig,
+    pub current_password: Option<String>,
+    pub code: Option<String>,
+}
+
 pub async fn patch_ai_config(
     State(state): State<AppState>,
     jar: CookieJar,
-    Json(mut body): Json<AiProviderConfig>,
+    Json(wrapper): Json<PatchAiConfigBody>,
 ) -> AppResult<Response> {
     let token = crate::auth::session::extract_session_token(&jar);
     let session = require_api_session(
@@ -739,6 +835,18 @@ pub async fn patch_ai_config(
         Some(Permission::AdminConfig),
     )
     .await?;
+
+    require_step_up(
+        &state.pool,
+        &state.config,
+        &state.rate_limiter,
+        &session,
+        wrapper.current_password.as_deref(),
+        wrapper.code.as_deref(),
+    )
+    .await?;
+
+    let mut body = wrapper.config;
 
     if body.provider == AiProviderType::CustomOpenai {
         if body.base_url.trim().is_empty() {
@@ -778,7 +886,7 @@ pub async fn patch_ai_config(
         &mut tx,
         AuditInput {
             actor_id: Some(session.id),
-            actor_email: session.email,
+            actor_email: session.email.clone(),
             action: "AI_CONFIG_UPDATED".to_string(),
             entity_type: "AI_CONFIG".to_string(),
             entity_id: AI_PROVIDER_CONFIG_KEY.to_string(),
@@ -797,6 +905,23 @@ pub async fn patch_ai_config(
     )
     .await?;
     tx.commit().await?;
+
+    let _ = dispatch_alert(
+        &state.pool,
+        &state.config,
+        DispatchAlertInput {
+            event_type: "AI_CONFIG_UPDATED".to_string(),
+            title: "BYO-AI provider configuration updated".to_string(),
+            message: format!(
+                "Administrator {} updated the AI Insights provider configuration (model: {}).",
+                session.email, body.model
+            ),
+            severity: "HIGH".to_string(),
+            entity_type: Some("AI_CONFIG".to_string()),
+            entity_id: Some(AI_PROVIDER_CONFIG_KEY.to_string()),
+        },
+    )
+    .await;
 
     Ok(Json(json!({ "ok": true })).into_response())
 }
