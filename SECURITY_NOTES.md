@@ -52,3 +52,34 @@ All migrations in `migrations/` run automatically at application startup via `sq
 - `chrono` (`RUSTSEC-2026-0543`, unmaintained): Explicitly allowed in `deny.toml` for now; migrate remaining `chrono` date/time usage to `time` (already in the dependency tree) as a follow-up.
 - `sqlx` optional feature resolution keeps `libsqlite3-sys` and `rsa` entries in `Cargo.lock` even when disabled via `default-features = false`, though neither crate is in the compiled dependency graph (`cargo tree -i libsqlite3-sys` and `cargo tree -i rsa` are empty, and both are banned in `deny.toml`).
 - `cargo-deny` was not installed in this local environment; `.github/workflows/ci.yml` runs `cargo deny check advisories bans` in CI.
+
+## Round 2 Security Remediation Summary
+
+### Changes Implemented
+- **R2-M1 (CI & Test Isolation)**: Added `postgres:16-alpine` service with `pg_isready` health check to `.github/workflows/ci.yml`, set `AEGIS_REQUIRE_DB_TESTS=true`, and updated `tests/common/mod.rs` to isolate each test into its own `test_<uuid>` schema and panic on DB setup failure when required.
+- **R2-H1 (Passkey Step-Up & Session Revocation)**: Added shared `require_step_up` in `src/auth/step_up.rs` (password + TOTP when MFA enabled), required step-up for `passkey_options` and `delete_passkey`, bound registration challenges to `AuthChallenge.sessionId`, enforced a 10-passkey limit per user, revoked all other active sessions and re-issued the current cookie on registration, and dispatched `PASSKEY_REGISTERED` / `PASSKEY_DELETED` alerts.
+- **R2-H2 (Governance Self-Approval Prevention)**: Prevented Asset Owners from changing `lifecycleStage`/`autonomyLevel` directly (`409 Conflict` unless `ADMIN` with a `reason`, audited as `ASSET_STAGE_OVERRIDE`) or asset budgets (`403 Forbidden` unless `ADMIN`/`GOVERNANCE_OFFICE`). Defaulted `BOM`/`MCP`/`A2A` `isApproved` to `false` and non-approver `PolicyException` records to `PENDING` with `approvedBy` `NULL`, adding `ADMIN`/`GOVERNANCE_OFFICE` approval paths with `approvedById` and `approvedAt`.
+- **R2-H3 (CSV Import Isolation)**: Removed `ON CONFLICT ("assetCode") DO UPDATE` from `import_assets_csv`, enforced BU/ownership scoping (`load_asset_scope` + `ensure_asset_write`), capped imports at 500 rows with per-row error reporting, generated unique asset codes inside the transaction, and added `RISKS_IMPORTED` auditing to `import_risks_csv`.
+- **R2-M2 (Password Policy)**: Updated `src/auth/password_policy.rs` to count characters via `.chars().count()`, reject common 12+ character passwords and common stems (lowercased with trailing digits/symbols stripped), enforce minimum distinct characters, and support optional HIBP k-anonymity range checks behind `HIBP_RANGE_CHECK=true`.
+- **R2-M3 (DB Least Privilege)**: Replaced `01-app-role.sql` with `docker/postgres-init/01-app-role.sh` (requiring `AEGIS_APP_DB_PASSWORD`), separated `MIGRATION_DATABASE_URL` (owner) from `DATABASE_URL` (`aegis_app`), revoked `UPDATE`/`DELETE`/`TRUNCATE` on `"AuditLogEntry"` and `CREATE` on `public` from `aegis_app`, and added `ensure_non_superuser_db_role` at startup outside dev mode.
+- **R2-M4 (Shadow AI Triage Permission)**: Added `Permission::ShadowAiTriage` (`ADMIN` and `GOVERNANCE_OFFICE` only) and enforced it in `patch_discovery`.
+- **R2-M5 (Rate Limiter Hardening)**: Normalized IPv6 addresses to `/64` prefixes, skipped creating per-email failure buckets for non-existent users, evicted earliest-reset buckets when at capacity instead of failing closed, and separated `rate_limiter` (auth) from `feature_rate_limiter` (telemetry/discovery/AI).
+- **R2-M6 (Discoverable Passkey Login)**: Switched `passkey_login_options` and `passkey_login_verify` to WebAuthn discoverable authentication (`start_discoverable_authentication` / `finish_discoverable_authentication`, empty `allowCredentials`) with per-email rate limiting.
+- **R2-M7 (Maker-Checker Separation)**: Added `check_maker_checker` in `src/rbac.rs`, enforced it in `patch_gate`, `patch_appraisal`, `close_breach`, and `patch_assurance` approvals (`409` when approver equals requester unless `GovernanceConfig.allowSelfApproval` is `true`, which audits `SELF_APPROVED`), and displayed requester/approver in the queue UI.
+- **R2-M8 (Privileged Action Step-Up & Alerts)**: Required step-up authentication and dispatched `HIGH` alerts for creating/promoting `ADMIN`/`GOVERNANCE_OFFICE` users, `patch_ai_config`, changing alert webhook/Telegram targets, and creating `allowAllAssets` or `discovery:ingest` telemetry keys.
+- **R2-L1 (Telemetry Key Hygiene)**: Added `u."isActive" = true` to telemetry key lookups, defaulted `expiresInDays` to `90` (max `365`), and used `resolve_client_ip` with peer `SocketAddr` for `lastUsedIp`.
+- **R2-L2 (Dashboard/AI Scoping & Alert Redaction)**: Scoped `dashboard_page` aggregates and `post_ai_insights` counts to visible assets for `ASSET_OWNER`, and redacted `telegramChatId` in `list_alerts` for non-admins.
+- **R2-L3 (Container & Compose Hardening)**: Pinned `Dockerfile` base images by SHA-256 digest, verified Tailwind CLI download with `sha256sum -c`, installed `libssl3` explicitly for `webauthn-rs` OpenSSL linkage, required `ENCRYPTION_KEY:?` in `docker-compose.yml`, and removed `RUST_ENV`.
+- **R2-I1 (Advisory Review Tracking)**: Documented `2027-03-11` review dates for ignored advisories in `.github/workflows/ci.yml` and `deny.toml`.
+
+### Round 2 Migrations
+- `migrations/0010_r2_passkey_stepup.sql` — adds `"sessionId"` to `"AuthChallenge"`.
+- `migrations/0011_r2_governance_approvals.sql` — adds `'PENDING'` to `"ExceptionStatus"`, makes `"PolicyException"."approvedBy"` nullable, and adds `"requestedById"`, `"approvedById"`, `"approvedAt"` to `"PolicyException"`, `"AiBomComponent"`, `"McpServerPolicy"`, and `"A2aPeerLink"`.
+- `migrations/0012_r2_audit_least_privilege.sql` — revokes `CREATE` on `public` and `UPDATE`/`DELETE`/`TRUNCATE` on `"AuditLogEntry"` from `aegis_app`.
+
+### New Environment Variables (Round 2)
+- `AEGIS_APP_DB_USER`: Least-privilege runtime PostgreSQL role (default `aegis_app`).
+- `AEGIS_APP_DB_PASSWORD`: Password for `AEGIS_APP_DB_USER` (required in `docker-compose.yml` and `01-app-role.sh`).
+- `MIGRATION_DATABASE_URL`: Owner/migration PostgreSQL connection string used by `sqlx::migrate!` before runtime pool startup.
+- `AEGIS_REQUIRE_DB_TESTS`: When `true`, `setup_test_app` panics instead of skipping if PostgreSQL is unavailable (enabled in CI).
+- `HIBP_RANGE_CHECK`: When `true`, enables optional Have I Been Pwned k-anonymity password range check via the SSRF-pinned client.

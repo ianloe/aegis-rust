@@ -41,10 +41,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
-      # RUSTSEC-2026-0459 (libsqlite3-sys) and RUSTSEC-2023-0071 (rsa) are unactivated
-      # optional dependencies of sqlx in Cargo.lock (verified absent from the active
-      # dependency graph by cargo-deny and tests/security_l2_dependencies.rs).
-      # RUSTSEC-2026-0543 (chrono unmaintained) is tracked in SECURITY_NOTES.md.
+      # Review-by: 2027-03-11
+      # - RUSTSEC-2026-0459 (libsqlite3-sys): unactivated sqlx lockfile entry (absent from active graph).
+      # - RUSTSEC-2023-0071 (rsa): unactivated sqlx lockfile entry (absent from active graph).
+      # - RUSTSEC-2026-0543 (chrono): unmaintained; tracked in SECURITY_NOTES.md for migration to time.
       - run: cargo audit --deny warnings --ignore RUSTSEC-2026-0459 --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0543
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:

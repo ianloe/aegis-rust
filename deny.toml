@@ -4,7 +4,7 @@ db-path = "~/.cargo/advisory-db"
 unmaintained = "all"
 yanked = "deny"
 ignore = [
-    # chrono 0.4 is tracked for migration to time in SECURITY_NOTES.md (RUSTSEC-2026-0543).
+    # Review-by: 2027-03-11 — chrono 0.4 is unmaintained; tracked for migration to time in SECURITY_NOTES.md (RUSTSEC-2026-0543).
     "RUSTSEC-2026-0543",
 ]
 
