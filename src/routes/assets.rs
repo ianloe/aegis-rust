@@ -1,9 +1,10 @@
 use axum::{
     Json,
-    extract::{Path, Query, State},
+    extract::{ConnectInfo, Path, Query, State},
     http::{HeaderMap, header},
     response::{IntoResponse, Response},
 };
+use std::net::SocketAddr;
 use axum_extra::extract::CookieJar;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -847,6 +848,7 @@ pub async fn delete_asset(
 
 pub async fn get_asset_gate(
     State(state): State<AppState>,
+    peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     jar: CookieJar,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -857,6 +859,7 @@ pub async fn get_asset_gate(
         &state.pool,
         &state.config,
         &headers,
+        peer.map(|c| c.0.0),
         session_token,
         Permission::AssetsRead,
         None,

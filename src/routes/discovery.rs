@@ -1,9 +1,10 @@
 use axum::{
     Json,
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
+use std::net::SocketAddr;
 use axum_extra::extract::CookieJar;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -158,6 +159,7 @@ pub async fn patch_discovery(
 
 pub async fn ingest_discovery(
     State(state): State<AppState>,
+    peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     jar: CookieJar,
     headers: HeaderMap,
     Json(raw_body): Json<Value>,
@@ -167,6 +169,7 @@ pub async fn ingest_discovery(
         &state.pool,
         &state.config,
         &headers,
+        peer.map(|c| c.0.0),
         session_token,
         Permission::AdminConfig,
         None,

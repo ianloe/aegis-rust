@@ -1,9 +1,10 @@
 use axum::{
     Json,
-    extract::{Query, State},
+    extract::{ConnectInfo, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
+use std::net::SocketAddr;
 use axum_extra::extract::CookieJar;
 use chrono::{DateTime, Utc};
 use rand::RngCore;
@@ -186,9 +187,13 @@ pub async fn create_telemetry_key(
     let key_prefix = raw_key.chars().take(12).collect::<String>();
     let key_hash = hash_telemetry_token(&raw_key);
     let id = uuid::Uuid::new_v4().to_string();
-    let expires_at = body
-        .expires_in_days
-        .map(|d| Utc::now() + chrono::Duration::days(d));
+    let expires_days = body.expires_in_days.unwrap_or(90);
+    if !(1..=365).contains(&expires_days) {
+        return Err(AppError::BadRequest(
+            "expiresInDays must be between 1 and 365.".to_string(),
+        ));
+    }
+    let expires_at = Some(Utc::now() + chrono::Duration::days(expires_days));
 
     let key_name = body.name.trim().to_string();
     let mut tx = state.pool.begin().await?;
@@ -393,6 +398,7 @@ pub struct TelemetryIngestBody {
 
 pub async fn ingest_telemetry(
     State(state): State<AppState>,
+    peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     jar: CookieJar,
     headers: HeaderMap,
     Json(body): Json<TelemetryIngestBody>,
@@ -402,6 +408,7 @@ pub async fn ingest_telemetry(
         &state.pool,
         &state.config,
         &headers,
+        peer.map(|c| c.0.0),
         session_token,
         Permission::AdminConfig,
         Some(&body.asset_code),
@@ -573,6 +580,7 @@ pub struct PydanticQuery {
 
 pub async fn ingest_pydantic(
     State(state): State<AppState>,
+    peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     jar: CookieJar,
     headers: HeaderMap,
     Query(q): Query<PydanticQuery>,
@@ -583,6 +591,7 @@ pub async fn ingest_pydantic(
         &state.pool,
         &state.config,
         &headers,
+        peer.map(|c| c.0.0),
         session_token,
         Permission::AdminConfig,
         q.asset_code.as_deref(),
@@ -728,6 +737,7 @@ pub struct McpA2aBody {
 
 pub async fn ingest_mcp_a2a(
     State(state): State<AppState>,
+    peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     jar: CookieJar,
     headers: HeaderMap,
     Json(body): Json<McpA2aBody>,
@@ -737,6 +747,7 @@ pub async fn ingest_mcp_a2a(
         &state.pool,
         &state.config,
         &headers,
+        peer.map(|c| c.0.0),
         session_token,
         Permission::AdminConfig,
         Some(&body.asset_code),

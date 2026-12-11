@@ -158,4 +158,56 @@ async fn test_h4_telemetry_key_least_privilege_and_discovery_validation() {
         .await
         .unwrap();
     assert_eq!(res_gate.status(), StatusCode::OK);
+
+    // R2-L1: expiresInDays > 365 is rejected with 400, and default expiresAt is set (~90 days).
+    let key_exp: (Option<chrono::DateTime<chrono::Utc>>,) = sqlx::query_as(
+        r#"SELECT "expiresAt" FROM "TelemetryApiKey" WHERE "createdById" = $1 LIMIT 1"#,
+    )
+    .bind(&admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(key_exp.0.is_some(), "Default 90-day expiry must be set");
+
+    let res_too_long = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/telemetry/keys")
+                .header(header::COOKIE, &admin_cookie)
+                .header(header::ORIGIN, &cfg.app_origin)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Too Long",
+                        "allowedAssetCodes": [asset_code],
+                        "expiresInDays": 400
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_too_long.status(), StatusCode::BAD_REQUEST);
+
+    // R2-L1: Deactivating the creator invalidates the telemetry key (401).
+    sqlx::query(r#"UPDATE "User" SET "isActive" = false WHERE id = $1"#)
+        .bind(&admin_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let res_deactivated = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/assets/{asset_code}/gate"))
+                .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_deactivated.status(), StatusCode::UNAUTHORIZED);
 }

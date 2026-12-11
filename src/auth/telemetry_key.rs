@@ -2,9 +2,10 @@ use axum::http::HeaderMap;
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use std::net::SocketAddr;
 
 use crate::{
-    auth::{rate_limit::get_client_ip, session::resolve_session_from_token},
+    auth::{rate_limit::resolve_client_ip, session::resolve_session_from_token},
     config::AppConfig,
     error::{AppError, AppResult},
     models::RoleCode,
@@ -52,6 +53,7 @@ pub async fn authenticate_telemetry_or_session(
     pool: &PgPool,
     cfg: &AppConfig,
     headers: &HeaderMap,
+    peer_addr: Option<SocketAddr>,
     session_token: Option<&str>,
     session_permission: Permission,
     asset_code: Option<&str>,
@@ -84,7 +86,7 @@ pub async fn authenticate_telemetry_or_session(
                        k."expiresAt", k."maxBenefitAmount", u.id
                 FROM "TelemetryApiKey" k
                 JOIN "User" u ON u.id = k."createdById"
-                WHERE k."keyHash" = $1
+                WHERE k."keyHash" = $1 AND u."isActive" = true
                 "#,
         )
         .bind(&key_hash)
@@ -127,11 +129,7 @@ pub async fn authenticate_telemetry_or_session(
             ));
         }
 
-        let source_ip = if cfg.trust_proxy {
-            get_client_ip(headers, cfg.trust_proxy)
-        } else {
-            None
-        };
+        let source_ip = resolve_client_ip(headers, peer_addr, cfg);
         let _ = sqlx::query(
             r#"UPDATE "TelemetryApiKey" SET "lastUsedAt" = NOW(), "lastUsedIp" = COALESCE($1, "lastUsedIp") WHERE id = $2"#,
         )
