@@ -297,7 +297,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             country: "Singapore",
             owner: &owner_sg_id,
             overseer: Some(&gov_id),
-            stage: "BUILD",
+            stage: "PILOT",
             autonomy: "ASSISTIVE",
             sens: "RESTRICTED",
             sourcing: "VENDOR",
@@ -429,34 +429,30 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
     let auth_rules = [
         (
             "AI-003",
+            "HUMAN_CONFIRMED",
             "Triage AML Alerts & Draft SARs",
-            "Cannot file SARs or freeze accounts autonomously",
-            "MANDATORY_SIGNOFF",
-            Some(10000.0),
+            "Cannot file SARs or freeze accounts autonomously; max SGD 10k impact",
         ),
         (
             "AI-004",
+            "HUMAN_CONFIRMED",
             "Generate SME Credit Memo Drafts",
-            "Cannot approve credit limits above SGD 50k",
-            "MANDATORY_SIGNOFF",
-            Some(50000.0),
+            "Cannot approve credit limits above SGD 50k without human credit officer sign-off",
         ),
         (
             "AI-006",
+            "AUTONOMOUS",
             "Execute L1 Password Resets & Group Sync",
             "Cannot grant privileged IAM or production DB roles",
-            "APPROVE_AND_MONITOR",
-            None,
         ),
         (
             "AI-008",
+            "OUT_OF_SCOPE",
             "Draft Campaign Copy for Internal Review",
             "Cannot publish external posts or process customer PII",
-            "ESCALATE_HIGH_RISK",
-            None,
         ),
     ];
-    for (code, scope, boundary, oversight, max_fin) in auth_rules {
+    for (code, decision_type, scope, conditions) in auth_rules {
         let aid = id_of(code);
         let exists: (i64,) =
             sqlx::query_as(r#"SELECT COUNT(*) FROM "AuthorityRule" WHERE "assetId" = $1"#)
@@ -467,16 +463,15 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             sqlx::query(
                 r#"
                 INSERT INTO "AuthorityRule"
-                  (id, "assetId", "decisionScope", "maxFinancialImpact", "autonomyBoundary", "humanOversightMode", "createdById", "createdAt", "updatedAt")
-                VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+                  (id, "assetId", version, "decisionType", "scopeDescription", conditions, "effectiveFrom", "isActive", "createdById", "createdAt")
+                VALUES ($1, $2, 1, $3::"AuthorityDecisionType", $4, $5, NOW(), true, $6, NOW())
                 "#,
             )
             .bind(uuid::Uuid::new_v4().to_string())
             .bind(&aid)
+            .bind(decision_type)
             .bind(scope)
-            .bind(max_fin)
-            .bind(boundary)
-            .bind(oversight)
+            .bind(conditions)
             .bind(&gov_id)
             .execute(pool)
             .await?;
@@ -508,11 +503,14 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
                 .await?;
         if exists.0 == 0 && !criteria.is_empty() {
             let fa_id = uuid::Uuid::new_v4().to_string();
+            let note = format!(
+                "Initial governance baseline assessment (risk tier: {tier}, gate outcome: {gate_out})"
+            );
             sqlx::query(
                 r#"
                 INSERT INTO "FrameAssessment"
-                  (id, "assetId", "assessorId", "assessmentDate", "overallScore", "riskTier", "gateOutcome", notes, "createdAt")
-                VALUES ($1, $2, $3, NOW() - ($4::int * INTERVAL '5 days'), $5, $6::"Severity", $7, 'Initial governance baseline assessment', NOW())
+                  (id, "assetId", "assessorId", "assessedAt", status, "overallScore", notes, "createdAt", "updatedAt")
+                VALUES ($1, $2, $3, NOW() - ($4::int * INTERVAL '5 days'), 'COMPLETED', $5, $6, NOW(), NOW())
                 "#,
             )
             .bind(&fa_id)
@@ -520,8 +518,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             .bind(&assessor_id)
             .bind((idx as i32) + 1)
             .bind(*overall)
-            .bind(*tier)
-            .bind(*gate_out)
+            .bind(&note)
             .execute(pool)
             .await?;
 
@@ -534,9 +531,9 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
                 };
                 sqlx::query(
                     r#"
-                    INSERT INTO "FrameCriterionScore"
-                      (id, "assessmentId", "criterionId", score, "evidenceNotes")
-                    VALUES ($1, $2, $3, $4, 'Verified against governance control register')
+                    INSERT INTO "FrameScore"
+                      (id, "assessmentId", "criterionId", score, rationale, "metricClassification", "evidenceNote")
+                    VALUES ($1, $2, $3, $4, 'Verified against governance control register', 'OUTCOME', 'Baseline demo evidence')
                     "#,
                 )
                 .bind(uuid::Uuid::new_v4().to_string())
@@ -565,28 +562,19 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
 
     if let (Some((p_op,)), Some((p_dev,)), Some((p_rev,))) = (op_prof, dev_prof, rev_prof) {
         let ap_specs = [
-            (
-                "AI-003",
-                "NINETY_DAY",
-                "IMPROVING",
-                &p_op,
-                3.6,
-                3.4,
-                3.5,
-                true,
-            ),
-            (
-                "AI-004",
-                "THIRTY_DAY",
-                "DECLINING",
-                &p_dev,
-                2.5,
-                2.3,
-                2.6,
-                true,
-            ),
+            ("AI-003", "DAY_90", "IMPROVING", &p_op, 3.6, 3.4, 3.5, true),
+            ("AI-004", "DAY_30", "DEGRADING", &p_dev, 2.5, 2.3, 2.6, true),
             ("AI-006", "QUARTERLY", "STABLE", &p_op, 3.4, 3.3, 3.5, true),
-            ("AI-008", "AD_HOC", "BREACHED", &p_rev, 2.2, 1.8, 2.0, false),
+            (
+                "AI-008",
+                "BIANNUAL",
+                "DEGRADING",
+                &p_rev,
+                2.2,
+                1.8,
+                2.0,
+                false,
+            ),
         ];
         for (code, cycle, traj, prof_id, s_task, s_judge, s_collab, boundary_ok) in ap_specs {
             let aid = id_of(code);
@@ -603,7 +591,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
                       (id, "assetId", "cycleType", "dueDate", "completedAt", "assessorId", status,
                        "computedTrajectory", "assignedProfileId", "assignmentReason", "signedOffById", "signedOffAt", "createdAt", "updatedAt")
                     VALUES ($1, $2, $3::"AppraisalCycleType", NOW() + INTERVAL '30 days', NOW() - INTERVAL '7 days',
-                            $4, 'SIGNED_OFF', $5::"Trajectory", $6, 'Automated AAEF rule evaluation', $7, NOW() - INTERVAL '6 days', NOW(), NOW())
+                            $4, 'COMPLETED', $5::"Trajectory", $6, 'Automated AAEF rule evaluation', $7, NOW() - INTERVAL '6 days', NOW(), NOW())
                     "#,
                 )
                 .bind(&ap_id)
@@ -617,14 +605,14 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
                 .await?;
 
                 for (dim, sc) in [
-                    ("TASK_EFFECTIVENESS", s_task),
-                    ("JUDGMENT_ACCURACY", s_judge),
-                    ("COLLABORATION_DISCIPLINE", s_collab),
+                    ("TASK_COMPETENCE", s_task),
+                    ("JUDGEMENT_QUALITY", s_judge),
+                    ("COLLABORATION_EFFECTIVENESS", s_collab),
                     ("BOUNDARY_ADHERENCE", if boundary_ok { 4.0 } else { 1.0 }),
                 ] {
                     sqlx::query(
                         r#"
-                        INSERT INTO "AaefDimensionScore" (id, "appraisalId", dimension, score, "boundaryPassed", notes)
+                        INSERT INTO "AaefDimensionScore" (id, "appraisalId", dimension, score, "boundaryPassed", rationale)
                         VALUES ($1, $2, $3::"AaefDimension", $4, $5, 'Demo appraisal score')
                         "#,
                     )
@@ -668,7 +656,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             "RSK-001",
             "AI-003",
             "SAR narrative hallucination on edge-case wire transfers",
-            "HALLUCINATION_ACCURACY",
+            "OPERATIONAL",
             4,
             4,
             2,
@@ -680,7 +668,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             "RSK-002",
             "AI-004",
             "Prompt injection via uploaded borrower PDF statements",
-            "SECURITY_PROMPT_INJECTION",
+            "SECURITY",
             4,
             5,
             3,
@@ -692,7 +680,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             "RSK-003",
             "AI-008",
             "PDPA violation from unredacted PII in marketing prompts",
-            "PRIVACY_DATA_LEAKAGE",
+            "PRIVACY",
             5,
             4,
             4,
@@ -704,7 +692,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             "RSK-004",
             "AI-005",
             "e-KYC false-negative on tampered identity documents",
-            "COMPLIANCE_REGULATORY",
+            "REGULATORY",
             3,
             5,
             2,
@@ -716,7 +704,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             "RSK-005",
             "AI-006",
             "Over-privileged IAM role assignment by L1 auto-resolver",
-            "AUTONOMY_RUNAWAY",
+            "SAFETY",
             3,
             4,
             2,
@@ -740,7 +728,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             "RSK-007",
             "AI-001",
             "Third-party LLM API outage during market close",
-            "VENDOR_THIRD_PARTY",
+            "OPERATIONAL",
             3,
             3,
             2,
@@ -752,7 +740,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             "RSK-008",
             "AI-002",
             "Stale MAS regulatory corpus causing outdated guidance",
-            "COMPLIANCE_REGULATORY",
+            "REGULATORY",
             3,
             4,
             1,
@@ -805,7 +793,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             "CTL-001",
             "PII Redaction & Tokenisation Gateway",
             "PREVENTIVE",
-            "PASS",
+            "EFFECTIVE",
         ),
         (
             "CTL-002",
@@ -817,19 +805,19 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             "CTL-003",
             "Human Sign-Off for High-Value Decisions",
             "DETECTIVE",
-            "PASS",
+            "EFFECTIVE",
         ),
         (
             "CTL-004",
             "Daily RAG Corpus Freshness Sync",
             "PREVENTIVE",
-            "PASS",
+            "EFFECTIVE",
         ),
         (
             "CTL-005",
             "Runtime Gate Kill-Switch Integration",
             "CORRECTIVE",
-            "PASS",
+            "EFFECTIVE",
         ),
         (
             "CTL-006",
@@ -846,19 +834,20 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
                 .await?;
         if existing.is_none() {
             let cid = uuid::Uuid::new_v4().to_string();
+            let notes = format!("{ctype} control verified during quarterly governance review");
             sqlx::query(
                 r#"
                 INSERT INTO "Control"
-                  (id, "controlCode", title, description, "controlType", "ownerId", "effectivenessStatus", "lastTestedAt", "createdAt", "updatedAt")
-                VALUES ($1, $2, $3, $3, $4, $5, $6, NOW() - INTERVAL '14 days', NOW(), NOW())
+                  (id, "controlCode", title, description, "ownerId", "testFrequency", "lastTestedAt", effectiveness, "testNotes", "createdAt", "updatedAt")
+                VALUES ($1, $2, $3, $3, $4, 'QUARTERLY', NOW() - INTERVAL '14 days', $5::"ControlEffectiveness", $6, NOW(), NOW())
                 "#,
             )
             .bind(&cid)
             .bind(ccode)
             .bind(title)
-            .bind(ctype)
             .bind(&gov_id)
             .bind(eff)
+            .bind(&notes)
             .execute(pool)
             .await?;
 
@@ -894,7 +883,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
                 "AI-004",
                 "Malicious PDF prompt injection attempt blocked at gateway",
                 "MEDIUM",
-                "CONTAINED",
+                "OPEN",
                 true,
             ),
             (
@@ -935,42 +924,42 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
         for (acode, cat, desc, amt, q) in [
             (
                 "AI-001",
-                "API_TOKEN",
+                "INFERENCE_COMPUTE",
                 "Anthropic Enterprise token usage",
                 18500.0,
                 "2026-Q1",
             ),
             (
                 "AI-003",
-                "API_TOKEN",
+                "INFERENCE_COMPUTE",
                 "OpenAI Enterprise AML triage inference",
                 42000.0,
                 "2026-Q2",
             ),
             (
                 "AI-004",
-                "VENDOR_LICENSE",
+                "LICENCE",
                 "FinCredit AI platform subscription",
                 35000.0,
                 "2026-Q2",
             ),
             (
                 "AI-005",
-                "VENDOR_LICENSE",
+                "LICENCE",
                 "VeritasID e-KYC API licence",
                 28000.0,
                 "2026-Q3",
             ),
             (
                 "AI-006",
-                "INFRASTRUCTURE",
+                "BUILD",
                 "Internal GPU & orchestration cluster",
                 22000.0,
                 "2026-Q3",
             ),
             (
                 "AI-007",
-                "GOVERNANCE_COMPLIANCE",
+                "GOVERNANCE",
                 "External model validation & audit",
                 19000.0,
                 "2026-Q4",
@@ -996,20 +985,20 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
         for (acode, btype, desc, planned, actual, conf, q) in [
             (
                 "AI-001",
-                "TIME_SAVED",
+                "PRODUCTIVITY_HOURS",
                 "Treasury FX analyst hours saved",
                 65000.0,
                 72000.0,
-                "REALIZED",
+                "MEASURED",
                 "2026-Q1",
             ),
             (
                 "AI-003",
-                "COST_AVOIDANCE",
+                "COST_AVOIDED",
                 "AML false-positive triage reduction",
                 160000.0,
                 148000.0,
-                "REALIZED",
+                "MEASURED",
                 "2026-Q2",
             ),
             (
@@ -1018,16 +1007,16 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
                 "Faster SME onboarding conversion",
                 115000.0,
                 98000.0,
-                "COMMITTED",
+                "ESTIMATED",
                 "2026-Q3",
             ),
             (
                 "AI-006",
-                "COST_AVOIDANCE",
+                "COST_AVOIDED",
                 "L1 IT ServiceDesk ticket deflection",
                 88000.0,
                 84000.0,
-                "REALIZED",
+                "MEASURED",
                 "2026-Q3",
             ),
             (
@@ -1043,8 +1032,8 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             sqlx::query(
                 r#"
                 INSERT INTO "BenefitItem"
-                  (id, "assetId", "benefitType", description, "plannedAmount", "actualAmount", currency, confidence, quarter, "createdAt")
-                VALUES ($1, $2, $3::"BenefitType", $4, $5, $6, 'SGD', $7::"ValueConfidence", $8, NOW())
+                  (id, "assetId", category, description, "plannedAmount", "actualAmount", currency, confidence, quarter, "createdAt")
+                VALUES ($1, $2, $3::"BenefitCategory", $4, $5, $6, 'SGD', $7::"ValueConfidence", $8, NOW())
                 "#,
             )
             .bind(uuid::Uuid::new_v4().to_string())
@@ -1065,7 +1054,7 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
         .fetch_one(pool)
         .await?;
     if act_count.0 == 0 {
-        for (acode, title, prio, status, days_offset) in [
+        for (acode, title, _prio, status, days_offset) in [
             (
                 "AI-008",
                 "Deploy PII redaction proxy before un-suspending Marketing Agent",
@@ -1098,8 +1087,8 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             sqlx::query(
                 r#"
                 INSERT INTO "Action"
-                  (id, "assetId", title, description, "ownerId", "dueDate", priority, status, "createdAt", "updatedAt")
-                VALUES ($1, $2, $3, $3, $4, NOW() + ($5::int * INTERVAL '1 day'), $6::"Severity", $7::"ActionStatus", NOW(), NOW())
+                  (id, "assetId", title, description, "ownerId", "dueDate", status, "sourceType", "createdAt", "updatedAt")
+                VALUES ($1, $2, $3, $3, $4, NOW() + ($5::int * INTERVAL '1 day'), $6::"ActionStatus", 'GOVERNANCE_REVIEW', NOW(), NOW())
                 "#,
             )
             .bind(uuid::Uuid::new_v4().to_string())
@@ -1107,7 +1096,6 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             .bind(title)
             .bind(&owner_sg_id)
             .bind(days_offset)
-            .bind(prio)
             .bind(status)
             .execute(pool)
             .await?;
@@ -1123,19 +1111,20 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             ("AI-004", "FinCredit AI Ltd", "CONDITIONAL", "HIGH"),
             ("AI-008", "PromoGen SaaS", "REJECTED", "HIGH"),
         ] {
+            let note = format!("Vendor risk rating: {risk}. SOC 2 Type II reviewed.");
             sqlx::query(
                 r#"
                 INSERT INTO "VendorAssessment"
-                  (id, "assetId", "vendorName", "modelTrainingOptOut", "zeroDataRetention", "soc2Certified",
-                   "iso42001Certified", "subprocessorCount", "dataResidency", "reviewStatus", "riskRating", "createdAt", "updatedAt")
-                VALUES ($1, $2, $3, true, true, true, false, 3, 'Singapore', $4::"VendorReviewStatus", $5::"Severity", NOW(), NOW())
+                  (id, "assetId", "vendorName", "dataResidency", "zeroDataRetention", status, notes, "reviewerId", "lastReviewedAt", "createdAt", "updatedAt")
+                VALUES ($1, $2, $3, 'Singapore', true, $4::"VendorReviewStatus", $5, $6, NOW() - INTERVAL '10 days', NOW(), NOW())
                 "#,
             )
             .bind(uuid::Uuid::new_v4().to_string())
             .bind(id_of(acode))
             .bind(vname)
             .bind(status)
-            .bind(risk)
+            .bind(&note)
+            .bind(&gov_id)
             .execute(pool)
             .await?;
         }
@@ -1185,10 +1174,10 @@ pub async fn seed_demo_data(pool: &PgPool) -> anyhow::Result<()> {
             ("AI-003", "MODEL", "gpt-4o", "2024-11-20", "OpenAI", true),
             (
                 "AI-004",
-                "VECTOR_DB",
-                "pgvector-credit-index",
+                "GUARDRAIL",
+                "pgvector-credit-guardrail",
                 "0.8.0",
-                "PostgreSQL",
+                "Internal",
                 false,
             ),
         ] {
