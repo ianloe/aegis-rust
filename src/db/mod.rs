@@ -1,3 +1,4 @@
+pub mod demo_seed;
 pub mod seed;
 
 pub async fn ensure_non_superuser_db_role(pool: &sqlx::PgPool) -> anyhow::Result<()> {

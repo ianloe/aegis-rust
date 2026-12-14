@@ -33,6 +33,16 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    if args.get(1).map(String::as_str) == Some("seed-demo") {
+        let pool = PgPoolOptions::new()
+            .max_connections(5)
+            .connect(&config.database_url)
+            .await?;
+        aegis_rust::db::demo_seed::seed_demo_data(&pool).await?;
+        tracing::info!("Completed demo data seeding");
+        return Ok(());
+    }
+
     tracing::info!(bind_addr = %config.bind_addr, "Starting Aegis AI Governance Platform (Rust)");
 
     if let Some(ref mig_url) = config.migration_database_url {
@@ -57,6 +67,9 @@ async fn main() -> anyhow::Result<()> {
         sqlx::migrate!("./migrations").run(&pool).await?;
     }
     seed_reference_config(&pool, &config).await?;
+    if config.seed_demo_data {
+        aegis_rust::db::demo_seed::seed_demo_data(&pool).await?;
+    }
 
     let rate_limiter = Arc::new(RateLimiter::new());
     let feature_rate_limiter = Arc::new(RateLimiter::new());
